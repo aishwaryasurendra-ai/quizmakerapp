@@ -11,21 +11,20 @@ the problem, the primary user, and the current state. Two or three sentences.
 Keep it current. An out-of-date description here misleads every future conversation.
 -->
 
-This is an unmodified AISprints starter. No application features have been built yet.
-The technical PRD in `ai-workspace/` is the source of truth for what is being built and
-for the current phase of work.
+This is Quiz Maker: teachers will eventually share a repository of multiple-choice questions. The current sprint is user management (register, login, logout) only. The technical PRD in `ai-workspace/register-login-logout_prd.md` is the source of truth for what is being built and for the current phase of work.
 
 ## Stack
 
 - **Next.js 16** with the App Router and React 19
 - **Cloudflare Workers** for hosting, via `@opennextjs/cloudflare`
+- **Cloudflare D1** for persistence, bound as `DB` (local development; remote database is created at deploy time)
+- **Vitest** for unit tests (`npm run test`)
 - **Tailwind CSS v4**, configured in CSS rather than a JS config file
 - **shadcn/ui** on Base UI, `base-nova` style, with Lucide icons
 - **TypeScript** in strict mode
 - **Wrangler** for Cloudflare configuration, secrets, and deployment
 
-No database, authentication, testing framework, or AI SDK is installed yet. Do not
-write code that imports one without adding it first and telling the user.
+No authentication or AI SDK is installed yet. Do not write code that imports one without adding it first and telling the user.
 
 ## Layout
 
@@ -49,6 +48,8 @@ Import through the `@/` alias, which maps to `src/`.
 | `npm run preview` | Build and run on the local **Workers** runtime |
 | `npm run build` | Production build |
 | `npm run lint` | ESLint |
+| `npm run test` | Vitest unit tests (single run) |
+| `npm run test:watch` | Vitest in watch mode |
 | `npm run deploy` | Build and deploy to Cloudflare |
 | `npm run cf-typegen` | Regenerate `cloudflare-env.d.ts` after changing bindings |
 
