@@ -606,4 +606,4 @@ Populate with real incidents during implementation. Starters:
 **Last Updated**: 2026-08-25
 **Current Phase**: Phase 1 - Database
 **Status**: COMPLETED (paused for review)
-**Next Steps**: After review and go-ahead: create a feature branch, commit Phase 1, and push. Then start Phase 2 (user service) red → green. Remote `wrangler d1 create` was not run; replace `database_id` in `wrangler.jsonc` with the real UUID when a Cloudflare D1 is provisioned.
+**Next Steps**: Review Phase 1 on `feature/register-login-logout`. After go-ahead, start Phase 2 (user service) red → green on the same branch. Remote `wrangler d1 create` was not run; replace `database_id` in `wrangler.jsonc` with the real UUID when a Cloudflare D1 is provisioned.
