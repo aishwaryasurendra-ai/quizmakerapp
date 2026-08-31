@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 
 import {
+	ChoiceNotOnMcqError,
+	IncorrectAnswerError,
+	UnknownUserError,
+} from "@/lib/services/attempts";
+import {
 	CHOICE_LABELS,
 	McqNotFoundError,
 	UnknownAuthorError,
@@ -99,6 +104,22 @@ export function mcqErrorResponse(error: unknown, fallback: string) {
 	}
 	if (error instanceof UnknownAuthorError) {
 		return jsonError(400, "Author does not exist");
+	}
+	return jsonError(500, fallback);
+}
+
+export function attemptErrorResponse(error: unknown, fallback: string) {
+	if (error instanceof McqNotFoundError) {
+		return jsonError(404, "Question not found");
+	}
+	if (error instanceof IncorrectAnswerError) {
+		return jsonError(400, "Incorrect answer");
+	}
+	if (error instanceof UnknownUserError) {
+		return jsonError(400, "User does not exist");
+	}
+	if (error instanceof ChoiceNotOnMcqError) {
+		return jsonError(400, "Choice does not belong to this question");
 	}
 	return jsonError(500, fallback);
 }

@@ -9,6 +9,7 @@ import { DeleteMcqDialog } from "@/components/mcq/delete-mcq-dialog";
 import { McqPreviewDialog } from "@/components/mcq/mcq-preview-dialog";
 import { McqTable } from "@/components/mcq/mcq-table";
 import { buttonVariants } from "@/components/ui/button";
+import { getCurrentUserId } from "@/lib/current-user";
 import { cn } from "@/lib/utils";
 import type { Mcq } from "@/lib/services/mcqs";
 
@@ -45,6 +46,14 @@ export function McqList() {
 			cancelled = true;
 		};
 	}, []);
+
+	function openPreview(mcq: Mcq) {
+		if (!getCurrentUserId()) {
+			router.replace("/login");
+			return;
+		}
+		setPreview(mcq);
+	}
 
 	async function confirmDelete() {
 		if (!pendingDelete) {
@@ -106,12 +115,16 @@ export function McqList() {
 				<McqTable
 					mcqs={mcqs}
 					onEdit={(mcq) => router.push(`/mcq/${mcq.id}/edit`)}
-					onPreview={setPreview}
+					onPreview={openPreview}
 					onDelete={setPendingDelete}
 				/>
 			) : null}
 
-			<McqPreviewDialog mcq={preview} onClose={() => setPreview(null)} />
+			<McqPreviewDialog
+				mcq={preview}
+				currentUserId={getCurrentUserId()}
+				onClose={() => setPreview(null)}
+			/>
 			<DeleteMcqDialog
 				mcq={pendingDelete}
 				busy={deleting}

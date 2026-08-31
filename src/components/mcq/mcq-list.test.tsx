@@ -3,9 +3,15 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const push = vi.hoisted(() => vi.fn());
+const replace = vi.hoisted(() => vi.fn());
+const getCurrentUserId = vi.hoisted(() => vi.fn(() => "user-1"));
 
 vi.mock("next/navigation", () => ({
-	useRouter: () => ({ push }),
+	useRouter: () => ({ push, replace }),
+}));
+
+vi.mock("@/lib/current-user", () => ({
+	getCurrentUserId,
 }));
 
 import { McqList } from "@/components/mcq/mcq-list";
@@ -68,6 +74,7 @@ async function openActions(name: string) {
 describe("McqList", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		getCurrentUserId.mockReturnValue("user-1");
 	});
 
 	it("renders a row per MCQ with its name and question text", async () => {
@@ -163,6 +170,23 @@ describe("McqList", () => {
 		);
 		expect(screen.queryByText("Inner planets")).toBeNull();
 		expect(await screen.findByText(/no questions yet/i)).toBeTruthy();
+	});
+
+	it("sends a visitor without a stored user id to login and does not open Preview", async () => {
+		getCurrentUserId.mockReturnValue(null);
+		const fetchMock = mockList([planets]);
+		render(<McqList />);
+
+		const user = await openActions("Inner planets");
+		await user.click(await screen.findByRole("menuitem", { name: /preview/i }));
+
+		expect(replace).toHaveBeenCalledWith("/login");
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(
+			fetchMock.mock.calls.some(([url, init]) => {
+				return String(url).includes("/attempts") || init?.method === "POST";
+			}),
+		).toBe(false);
 	});
 
 	it("navigates to the create and edit routes", async () => {

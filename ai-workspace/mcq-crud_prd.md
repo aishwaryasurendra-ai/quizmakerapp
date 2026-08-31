@@ -641,7 +641,7 @@ Create and edit share `McqForm`. The correct-answer radios are the only way `isC
 
 CRUD from Phases 1–5 works against local D1. Phase 6 is not signed off: unfinished Phase 7 files in the working tree make the official test suite and production build fail. Those files were left in place; Phase 7 was not implemented. There were no browser tools, so the form/table/dialog clicks were not exercised.
 
-### Phase 7: Quiz attempts - PLANNED
+### Phase 7: Quiz attempts - COMPLETED
 
 **Objective**: A signed-in user who did not author an MCQ can attempt it from Preview, with immediate feedback on a wrong choice, and a Submit that writes `attempts`.
 
@@ -660,16 +660,22 @@ CRUD from Phases 1–5 works against local D1. Phase 6 is not signed off: unfini
 
 **Test plan** (Vitest; write tests first):
 
-- [ ] `createAttempt` inserts one row with `is_correct` copied from the choice, and throws when the user, MCQ, or choice is missing or the choice is on a different MCQ.
-- [ ] `createAttempt` throws `IncorrectAnswerError` when the choice is not the correct one, and writes no row.
-- [ ] `POST /api/mcqs/[id]/attempts` returns 201 with the attempt, 400 for an incorrect choice with the message `Incorrect answer`, 404 for an unknown MCQ, and 500 without leaking the error.
-- [ ] The author's Preview still shows the Correct badge and has no Submit.
-- [ ] A non-author's Preview hides the Correct badge, shows Submit and Cancel, and does not POST on open.
-- [ ] Picking a wrong choice shows `Incorrect answer` and does not enable Submit or send a request.
-- [ ] Changing from a wrong choice to the correct one clears the error and enables Submit.
-- [ ] Submit POSTs `{ choiceId, userId }` and closes the dialog on 201.
-- [ ] Cancel closes the dialog and sends no request.
-- [ ] Opening Preview with no stored user id redirects to `/login` and sends no request.
+- [x] `createAttempt` inserts one row with `is_correct` copied from the choice, and throws when the user, MCQ, or choice is missing or the choice is on a different MCQ.
+- [x] `createAttempt` throws `IncorrectAnswerError` when the choice is not the correct one, and writes no row.
+- [x] `POST /api/mcqs/[id]/attempts` returns 201 with the attempt, 400 for an incorrect choice with the message `Incorrect answer`, 404 for an unknown MCQ, and 500 without leaking the error.
+- [x] The author's Preview still shows the Correct badge and has no Submit.
+- [x] A non-author's Preview hides the Correct badge, shows Submit and Cancel, and does not POST on open.
+- [x] Picking a wrong choice shows `Incorrect answer` and does not enable Submit or send a request.
+- [x] Changing from a wrong choice to the correct one clears the error and enables Submit.
+- [x] Submit POSTs `{ choiceId, userId }` and closes the dialog on 201.
+- [x] Cancel closes the dialog and sends no request.
+- [x] Opening Preview with no stored user id redirects to `/login` and sends no request.
+
+**Verification**
+
+`npm run test` passes with 102 tests across 20 files. `npm run lint` exits 0. `npm run build` succeeds and lists `ƒ /api/mcqs/[id]/attempts`.
+
+`createAttempt` copies `is_correct` from the choice and does not insert on a wrong pick. The Preview dialog stays read-only for the author. Anyone else signed in gets radios, `Incorrect answer` on a wrong pick, and Submit only after the correct choice. Preview with no stored user id sends the teacher to `/login`. There were no browser tools, so the dialog was not clicked in a running app.
 
 ---
 
@@ -680,21 +686,21 @@ CRUD from Phases 1–5 works against local D1. Phase 6 is not signed off: unfini
 - `migrations/0002_create_mcq_tables.sql` — `mcqs`, `choices`, and `attempts`. **Exists (Phase 1).**
 - `src/lib/mcq-schema.test.ts` — migration assertions for all three tables. **Exists (Phase 1).**
 - `src/lib/services/mcqs.ts` — all `mcqs` and `choices` SQL.
-- `src/lib/services/attempts.ts` — all `attempts` SQL. **Phase 7.**
+- `src/lib/services/attempts.ts` — all `attempts` SQL. **Exists (Phase 7).**
 - `src/lib/services/mcqs.test.ts` — mocked D1 coverage.
 - `src/lib/current-user.ts` — client-side store for the signed-in user id. **Exists (Phase 5).**
 - `src/lib/current-user.test.ts` — store round-trip. **Exists (Phase 5).**
 - `src/app/api/mcqs/route.ts` — list and create. **Exists (Phase 3).**
 - `src/app/api/mcqs/[id]/route.ts` — read, update, delete. **Exists (Phase 3).**
-- `src/app/api/mcqs/[id]/attempts/route.ts` — record an attempt. **Phase 7.**
+- `src/app/api/mcqs/[id]/attempts/route.ts` — record an attempt. **Exists (Phase 7).**
 - `src/app/api/mcqs/route.test.ts` and `src/app/api/mcqs/[id]/route.test.ts` — handlers mocked against the service. **Exists (Phase 3).**
-- `src/lib/http.ts` — `parseMcqPayload` (shared create/update body) and `mcqErrorResponse`. **Updated (Phase 3).**
+- `src/lib/http.ts` — `parseMcqPayload`, `mcqErrorResponse`, and `attemptErrorResponse`. **Updated (Phase 7).**
 - `src/components/ui/dropdown-menu.tsx` — generated. **Exists (Phase 4).**
 - `src/components/mcq/mcq-list.tsx` — loads the bank, header, empty/error states. **Exists (Phase 4).**
 - `src/components/mcq/mcq-list.test.tsx` — list, menu, preview, and delete. **Exists (Phase 4).**
 - `src/components/mcq/mcq-table.tsx` — the table. **Exists (Phase 4).**
 - `src/components/mcq/mcq-row-actions.tsx` — ellipsis dropdown. **Exists (Phase 4).**
-- `src/components/mcq/mcq-preview-dialog.tsx` — read-only preview. **Exists (Phase 4).**
+- `src/components/mcq/mcq-preview-dialog.tsx` — author preview and non-author attempt. **Updated (Phase 7).**
 - `src/components/mcq/delete-mcq-dialog.tsx` — delete confirmation. **Exists (Phase 4).**
 - `src/components/mcq/mcq-form.tsx` — shared create/edit form. **Exists (Phase 5).**
 - `src/components/mcq/mcq-form.test.tsx` — create and edit page coverage. **Exists (Phase 5).**
@@ -935,6 +941,6 @@ When working with this PRD:
 ## Current Status
 
 **Last Updated**: 2026-08-31
-**Current Phase**: Phase 6 - Verify
-**Status**: BLOCKED — CRUD D1 round trip and lint passed; official `npm run test` and `npm run build` fail on unfinished Phase 7 files. Awaiting a decision before Phase 7.
-**Next Steps**: Do not start Phase 7 until asked. Decide what to do with the unfinished Phase 7 files so official test/build can go green, then re-run those two commands.
+**Current Phase**: Phase 7 - Quiz attempts
+**Status**: COMPLETED — awaiting review
+**Next Steps**: This PRD has no further implementation phase. Commit and push Phase 7 before any follow-up work.
