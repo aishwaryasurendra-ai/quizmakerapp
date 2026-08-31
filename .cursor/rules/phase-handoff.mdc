@@ -1,0 +1,28 @@
+---
+description: After each implementation phase, confirm completion and wait for commit/push before starting the next phase
+alwaysApply: true
+---
+
+# Phase handoff
+
+Work proceeds one PRD phase at a time. Completing a phase is a stop, not a handoff into the next one.
+
+## When a phase is done
+
+After tests, lint, and build have actually been run and the PRD phase status is updated:
+
+1. Tell the user the phase is complete. Name the phase and the files that changed.
+2. Remind them to **commit and push this phase** before starting the next one. Do not bury that reminder.
+3. **Stop.** Do not start the next phase, even if it looks small or the tests are already written.
+
+```text
+Phase 3 is complete.
+Please commit and push these changes before we start Phase 4.
+I will wait until you ask to continue.
+```
+
+## What not to do
+
+- Do not commit or push unless the user explicitly asks.
+- Do not treat "phase complete" as permission to begin the next phase.
+- Do not skip the reminder because the working tree is already clean or the last phase was just pushed.
