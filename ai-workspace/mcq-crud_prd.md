@@ -347,7 +347,7 @@ Checked against a live local database, not just the SQL text:
 
 An earlier revision also confirmed that an unknown `created_by_user_id` is rejected with `FOREIGN KEY constraint failed`, which is what Phase 2's `UnknownAuthorError` will map.
 
-### Phase 2: MCQ service - PLANNED
+### Phase 2: MCQ service - COMPLETED
 
 **Objective**: Centralize all `mcqs` and `choices` SQL behind one server-only module.
 
@@ -368,15 +368,31 @@ An earlier revision also confirmed that an unknown `created_by_user_id` is rejec
 
 **Test plan** (Vitest; write tests first, then the service):
 
-- [ ] `listMcqs` returns every MCQ mapped to camelCase, newest first, each with its four choices ordered by label, and `[]` for an empty table.
-- [ ] `getMcq` returns the MCQ with choices, and `null` when the id does not exist.
-- [ ] `createMcq` writes the MCQ row and four choice rows in a single `batch()` call.
-- [ ] `createMcq` throws `UnknownAuthorError` when the foreign key rejects the author id, and writes no MCQ row.
-- [ ] `updateMcq` updates choice rows in place and issues no `DELETE` against `choices`.
-- [ ] `updateMcq` refreshes `updated_at` and leaves `created_by_user_id` and `created_at` unchanged.
-- [ ] `updateMcq` throws `McqNotFoundError` for an unknown id.
-- [ ] `deleteMcq` removes the MCQ and throws `McqNotFoundError` for an unknown id.
-- [ ] All statements use numbered placeholders. D1 is mocked; no real database is touched.
+- [x] `listMcqs` returns every MCQ mapped to camelCase, newest first, each with its four choices ordered by label, and `[]` for an empty table.
+- [x] `getMcq` returns the MCQ with choices, and `null` when the id does not exist.
+- [x] `createMcq` writes the MCQ row and four choice rows in a single `batch()` call.
+- [x] `createMcq` throws `UnknownAuthorError` when the foreign key rejects the author id, and writes no MCQ row.
+- [x] `updateMcq` updates choice rows in place and issues no `DELETE` against `choices`.
+- [x] `updateMcq` refreshes `updated_at` and leaves `created_by_user_id` and `created_at` unchanged.
+- [x] `updateMcq` throws `McqNotFoundError` for an unknown id.
+- [x] `deleteMcq` removes the MCQ and throws `McqNotFoundError` for an unknown id.
+- [x] All statements use numbered placeholders. D1 is mocked; no real database is touched.
+- [x] Added during implementation: `updateMcq` can move the correct answer to a later label and back to an earlier one.
+
+**Verification**
+
+`npm run test` passes with 55 tests across 12 files, 12 of them in `src/lib/services/mcqs.test.ts`. `npm run lint` and `npm run build` both pass.
+
+The D1 mock is not a passive recorder. It enforces the constraints declared in migration `0002`: the author foreign key, `UNIQUE (mcq_id, label)`, the one-correct-choice-per-MCQ partial index, and cascading deletion of choices. A batch that raises rolls its statements back, so the "writes no MCQ row" assertion tests something real rather than restating the mock's behaviour.
+
+**Moving the correct answer**
+
+Enforcing "at most one correct choice per MCQ" as an index means an update cannot simply rewrite the four choices in label order. Moving the correct answer from D back to A would set A correct while D was still correct, and the index would reject the statement mid-batch. `updateMcq` therefore clears every `is_correct` flag for the MCQ first, then writes the four choices. The test covering this fails against an implementation without the clearing statement, which was confirmed by removing it.
+
+Two other decisions worth recording:
+
+- `created_at` and `updated_at` are left to the column defaults on insert, as `users` does. Only `updateMcq` sets `updated_at` explicitly.
+- `listMcqs` fetches choices for the whole page in one `WHERE mcq_id IN (...)` query with generated numbered placeholders, rather than one query per MCQ.
 
 ### Phase 3: HTTP endpoints - PLANNED
 
@@ -748,6 +764,6 @@ When working with this PRD:
 ## Current Status
 
 **Last Updated**: 2026-08-31
-**Current Phase**: Phase 1 - Database schema (revised to three tables)
-**Status**: COMPLETED — awaiting review before Phase 2
-**Next Steps**: On approval, start Phase 2: write `src/lib/services/mcqs.test.ts` against a mocked D1, then implement `src/lib/services/mcqs.ts`.
+**Current Phase**: Phase 2 - MCQ service
+**Status**: COMPLETED — awaiting review before Phase 3
+**Next Steps**: On approval, start Phase 3: write the route handler tests against a mocked `@/lib/services/mcqs`, then implement `src/app/api/mcqs/route.ts` and `src/app/api/mcqs/[id]/route.ts`.
