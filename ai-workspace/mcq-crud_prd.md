@@ -394,7 +394,7 @@ Two other decisions worth recording:
 - `created_at` and `updated_at` are left to the column defaults on insert, as `users` does. Only `updateMcq` sets `updated_at` explicitly.
 - `listMcqs` fetches choices for the whole page in one `WHERE mcq_id IN (...)` query with generated numbered placeholders, rather than one query per MCQ.
 
-### Phase 3: HTTP endpoints - PLANNED
+### Phase 3: HTTP endpoints - COMPLETED
 
 **Objective**: Expose the MCQ service over HTTP.
 
@@ -412,17 +412,25 @@ Two other decisions worth recording:
 
 **Test plan** (Vitest; write tests first, mock the service, then the handlers):
 
-- [ ] `GET /api/mcqs` returns 200 with the service's list, and `{ "mcqs": [] }` when empty.
-- [ ] `POST /api/mcqs` returns 201 with the created MCQ and its choices, and calls the service once.
-- [ ] `POST /api/mcqs` returns 400 for a missing name or question.
-- [ ] `POST /api/mcqs` returns 400 for three choices, five choices, a duplicate label, or a blank choice body.
-- [ ] `POST /api/mcqs` returns 400 when no choice is correct, and when two are.
-- [ ] `POST /api/mcqs` returns 400 when `createdByUserId` is missing or unknown.
-- [ ] `GET /api/mcqs/[id]` returns 200 with choices, and 404 for an unknown id.
-- [ ] `PUT /api/mcqs/[id]` returns 200, 400 for invalid bodies, 404 for an unknown id.
-- [ ] `PUT /api/mcqs/[id]` ignores a `createdByUserId` in the body and does not pass it to the service.
-- [ ] `DELETE /api/mcqs/[id]` returns 200 `{ "ok": true }`, and 404 for an unknown id.
-- [ ] Unexpected service errors return 500 and do not leak the error message.
+- [x] `GET /api/mcqs` returns 200 with the service's list, and `{ "mcqs": [] }` when empty.
+- [x] `POST /api/mcqs` returns 201 with the created MCQ and its choices, and calls the service once.
+- [x] `POST /api/mcqs` returns 400 for a missing name or question.
+- [x] `POST /api/mcqs` returns 400 for three choices, five choices, a duplicate label, or a blank choice body.
+- [x] `POST /api/mcqs` returns 400 when no choice is correct, and when two are.
+- [x] `POST /api/mcqs` returns 400 when `createdByUserId` is missing or unknown.
+- [x] `GET /api/mcqs/[id]` returns 200 with choices, and 404 for an unknown id.
+- [x] `PUT /api/mcqs/[id]` returns 200, 400 for invalid bodies, 404 for an unknown id.
+- [x] `PUT /api/mcqs/[id]` ignores a `createdByUserId` in the body and does not pass it to the service.
+- [x] `DELETE /api/mcqs/[id]` returns 200 `{ "ok": true }`, and 404 for an unknown id.
+- [x] Unexpected service errors return 500 and do not leak the error message.
+
+**Verification**
+
+`npm run test` passes with 70 tests across 14 files, 15 of them in the two route test files. `npm run lint` and `npm run build` both pass. The production build lists `ƒ /api/mcqs` and `ƒ /api/mcqs/[id]`.
+
+Handlers call the mocked service only. They contain no SQL. Create and update share `parseMcqPayload` in `src/lib/http.ts`, so a three-choice body is rejected the same way on both. `createdByUserId` is read only in `POST`; `PUT` never passes it to `updateMcq`.
+
+`McqNotFoundError` maps to 404, `UnknownAuthorError` to 400, and anything else to 500 with a generic string. Tests assert the raw `d1 down` message does not appear in the JSON.
 
 ### Phase 4: MCQ list UI - PLANNED
 
@@ -525,8 +533,10 @@ Two other decisions worth recording:
 - `src/lib/services/mcqs.ts` — all `mcqs` and `choices` SQL.
 - `src/lib/services/mcqs.test.ts` — mocked D1 coverage.
 - `src/lib/current-user.ts` — client-side store for the signed-in user id.
-- `src/app/api/mcqs/route.ts` — list and create.
-- `src/app/api/mcqs/[id]/route.ts` — read, update, delete.
+- `src/app/api/mcqs/route.ts` — list and create. **Exists (Phase 3).**
+- `src/app/api/mcqs/[id]/route.ts` — read, update, delete. **Exists (Phase 3).**
+- `src/app/api/mcqs/route.test.ts` and `src/app/api/mcqs/[id]/route.test.ts` — handlers mocked against the service. **Exists (Phase 3).**
+- `src/lib/http.ts` — `parseMcqPayload` (shared create/update body) and `mcqErrorResponse`. **Updated (Phase 3).**
 - `src/components/mcq/mcq-table.tsx` — the table.
 - `src/components/mcq/mcq-row-actions.tsx` — ellipsis dropdown.
 - `src/components/mcq/mcq-preview-dialog.tsx` — read-only preview.
@@ -764,6 +774,6 @@ When working with this PRD:
 ## Current Status
 
 **Last Updated**: 2026-08-31
-**Current Phase**: Phase 2 - MCQ service
-**Status**: COMPLETED — awaiting review before Phase 3
-**Next Steps**: On approval, start Phase 3: write the route handler tests against a mocked `@/lib/services/mcqs`, then implement `src/app/api/mcqs/route.ts` and `src/app/api/mcqs/[id]/route.ts`.
+**Current Phase**: Phase 3 - HTTP endpoints
+**Status**: COMPLETED — awaiting review before Phase 4
+**Next Steps**: On approval, start Phase 4: add the dropdown menu, write the list-page component tests, then replace the `/mcq` stub with the table, actions menu, preview, and delete.
