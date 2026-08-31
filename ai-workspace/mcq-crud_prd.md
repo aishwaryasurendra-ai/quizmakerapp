@@ -432,7 +432,7 @@ Handlers call the mocked service only. They contain no SQL. Create and update sh
 
 `McqNotFoundError` maps to 404, `UnknownAuthorError` to 400, and anything else to 500 with a generic string. Tests assert the raw `d1 down` message does not appear in the JSON.
 
-### Phase 4: MCQ list UI - PLANNED
+### Phase 4: MCQ list UI - COMPLETED
 
 **Objective**: Replace the stub `/mcq` with the table, the actions menu, preview, and delete.
 
@@ -453,14 +453,24 @@ Handlers call the mocked service only. They contain no SQL. Create and update sh
 
 **Test plan** (Vitest + Testing Library; write tests first):
 
-- [ ] The table renders a row per MCQ with its name and question text.
-- [ ] The empty state appears when there are no MCQs, and the table does not.
-- [ ] A failed load shows an error message rather than the empty state.
-- [ ] The actions trigger is reachable by role and accessible name, and opens a menu with Edit, Preview, and Delete.
-- [ ] Preview shows the name, the full question, all four choices with their labels, and marks the correct one.
-- [ ] Delete asks for confirmation first; cancelling issues no request.
-- [ ] Confirming delete sends `DELETE /api/mcqs/[id]` and the row disappears from the list.
-- [ ] Edit navigates to `/mcq/[id]/edit`; Create navigates to `/mcq/new`.
+- [x] The table renders a row per MCQ with its name and question text.
+- [x] The empty state appears when there are no MCQs, and the table does not.
+- [x] A failed load shows an error message rather than the empty state.
+- [x] The actions trigger is reachable by role and accessible name, and opens a menu with Edit, Preview, and Delete.
+- [x] Preview shows the name, the full question, all four choices with their labels, and marks the correct one.
+- [x] Delete asks for confirmation first; cancelling issues no request.
+- [x] Confirming delete sends `DELETE /api/mcqs/[id]` and the row disappears from the list.
+- [x] Edit navigates to `/mcq/[id]/edit`; Create navigates to `/mcq/new`.
+
+**Verification**
+
+`npm run test` passes with 77 tests across 15 files, 8 of them in `src/components/mcq/mcq-list.test.tsx`. `npm run lint` and `npm run build` both pass.
+
+`/mcq` is a server page that renders the client `McqList`. That list loads `GET /api/mcqs`, owns empty/error/loading, and keeps logout. The table, row actions, preview dialog, and delete dialog are separate client components. `mcq-stub.tsx` and its assertions are gone.
+
+Create is a link to `/mcq/new`. Edit uses the router to `/mcq/[id]/edit`. Those pages are still Phase 5; following the links will 404 until then.
+
+The actions trigger's accessible name is `Actions for {name}` so a screen reader can tell which row it belongs to. Preview is read-only and does not write an attempt.
 
 ### Phase 5: Create and edit page - PLANNED
 
@@ -537,12 +547,15 @@ Handlers call the mocked service only. They contain no SQL. Create and update sh
 - `src/app/api/mcqs/[id]/route.ts` — read, update, delete. **Exists (Phase 3).**
 - `src/app/api/mcqs/route.test.ts` and `src/app/api/mcqs/[id]/route.test.ts` — handlers mocked against the service. **Exists (Phase 3).**
 - `src/lib/http.ts` — `parseMcqPayload` (shared create/update body) and `mcqErrorResponse`. **Updated (Phase 3).**
-- `src/components/mcq/mcq-table.tsx` — the table.
-- `src/components/mcq/mcq-row-actions.tsx` — ellipsis dropdown.
-- `src/components/mcq/mcq-preview-dialog.tsx` — read-only preview.
-- `src/components/mcq/delete-mcq-dialog.tsx` — delete confirmation.
+- `src/components/ui/dropdown-menu.tsx` — generated. **Exists (Phase 4).**
+- `src/components/mcq/mcq-list.tsx` — loads the bank, header, empty/error states. **Exists (Phase 4).**
+- `src/components/mcq/mcq-list.test.tsx` — list, menu, preview, and delete. **Exists (Phase 4).**
+- `src/components/mcq/mcq-table.tsx` — the table. **Exists (Phase 4).**
+- `src/components/mcq/mcq-row-actions.tsx` — ellipsis dropdown. **Exists (Phase 4).**
+- `src/components/mcq/mcq-preview-dialog.tsx` — read-only preview. **Exists (Phase 4).**
+- `src/components/mcq/delete-mcq-dialog.tsx` — delete confirmation. **Exists (Phase 4).**
 - `src/components/mcq/mcq-form.tsx` — shared create/edit form.
-- `src/app/mcq/page.tsx` — list page (replaces the stub).
+- `src/app/mcq/page.tsx` — list page (replaces the stub). **Updated (Phase 4).**
 - `src/app/mcq/new/page.tsx` — create page.
 - `src/app/mcq/[id]/edit/page.tsx` — edit page.
 
@@ -774,6 +787,6 @@ When working with this PRD:
 ## Current Status
 
 **Last Updated**: 2026-08-31
-**Current Phase**: Phase 3 - HTTP endpoints
-**Status**: COMPLETED — awaiting review before Phase 4
-**Next Steps**: On approval, start Phase 4: add the dropdown menu, write the list-page component tests, then replace the `/mcq` stub with the table, actions menu, preview, and delete.
+**Current Phase**: Phase 4 - MCQ list UI
+**Status**: COMPLETED — awaiting review before Phase 5
+**Next Steps**: On approval, start Phase 5: add the client user-id store, then the shared create/edit form and the `/mcq/new` and `/mcq/[id]/edit` pages.

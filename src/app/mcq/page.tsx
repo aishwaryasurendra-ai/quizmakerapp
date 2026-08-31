@@ -1,18 +1,9 @@
-import { McqStub } from "@/components/auth/mcq-stub";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { McqList } from "@/components/mcq/mcq-list";
 
 export default function McqPage() {
 	return (
-		<main className="mx-auto flex min-h-screen w-full max-w-lg flex-col justify-center p-8">
-			<Card>
-				<CardHeader>
-					<CardTitle>Questions</CardTitle>
-					<CardDescription>Multiple-choice authoring is coming next.</CardDescription>
-				</CardHeader>
-				<CardContent>
-					<McqStub />
-				</CardContent>
-			</Card>
+		<main className="mx-auto flex min-h-screen w-full max-w-4xl flex-col p-8">
+			<McqList />
 		</main>
 	);
 }
