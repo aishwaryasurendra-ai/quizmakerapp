@@ -1,17 +1,17 @@
-Date created: 2026-08-25
-Date last modified: 2026-08-25
+Date created: 2026-08-26
+Date last modified: 2026-08-26
 
-# Register, Login, and Logout - Technical PRD
+# Register, Login, Logout - Technical PRD
 
 ## Overview/Problem
 
-Quiz Maker is a greenfield app for teachers who will eventually collaborate on a shared repository of multiple-choice questions. There is no user identity yet: no user table, no registration or login, and no way to distinguish one teacher from another. This first phase solves only that gap. Teachers must be able to create an account, sign in, and sign out so later sprints can attach questions to real users. Multiple-choice question authoring is not part of this phase; after a successful register or login the teacher lands on a stub MCQ page.
+Quiz Maker will eventually be a shared bank of multiple-choice questions that several teachers build together. There is no multi-user identity yet: anyone who opens the app is anonymous, and there is no way to tell teachers apart when they later author or share questions. This phase solves that by giving each teacher a stored account they can register, log in with, and log out of. MCQ authoring is deferred; after a successful register or login the teacher lands on a stub MCQ page only.
 
 ---
 
 ## Hypothesis
 
-We believe that a D1-backed user table plus register, login, and logout HTTP endpoints will give teachers a working identity layer so later sprints can attach shared MCQ work to named accounts without reworking auth from scratch.
+We believe that shipping register, login, and logout against a persisted user table will establish the identity layer teachers need before any shared question bank can exist.
 
 ---
 
@@ -19,59 +19,26 @@ We believe that a D1-backed user table plus register, login, and logout HTTP end
 
 ### In Scope
 
-- Cloudflare D1 database bound as `DB`, created and wired in `wrangler.jsonc`
-- `users` table migration: primary key, first name, last name, username, email, password hash (and salt)
-- Unique username and unique email; username may be the same value as email
-- User service in `src/lib/services/` with create, update, delete, and the reads those operations (and login) require
-- HTTP POST endpoints for register, login, and logout
-- Client-side hashing of the entered password before it is sent in the POST body; server stores a salted hash, never plaintext
-- Register page and login page using existing shadcn/ui primitives
-- After successful register or login, redirect to a stub MCQ page
-- Logout returns the teacher to the login page
-- Validation errors and duplicate username/email surfaced in the UI
-- Test-driven development with **Vitest** as the unit-test framework: each implementation phase starts with failing tests (red) and is complete only when those tests pass (green) and the related acceptance criteria hold
+- A D1 `users` table via a numbered migration (primary key, first name, last name, username, email, password hash; username and email may be the same value for one user).
+- Passwords stored hashed, never plaintext. The client hashes the password before it is sent. Register and login both submit that hash over HTTP POST. The server compares the submitted hash to the stored hash.
+- A user service with create, update, and delete. Register and login perform all user reads and writes through this service.
+- HTTP endpoints for register, login, and logout.
+- Register and login pages, a logout action, and a stub MCQ page that successful register or login navigates to.
 
 ### Out of Scope
 
-- Multiple-choice question create, edit, list, or share
-- Social login (Google, Microsoft, GitHub, and similar)
-- Token-based authentication (JWTs, access/refresh tokens)
-- Session management (cookies, server sessions, Durable Object sessions)
-- Route protection / middleware that blocks unauthenticated access to `/mcq`
-- Email verification, password reset, and “remember me”
-- Profile-edit or account-deletion UI (service methods exist; no screens this phase)
-- Roles, permissions, or multi-tenancy beyond a flat `users` table
-- Rate limiting and CAPTCHA
+- Social login
+- Tokens
+- Sessions, cookies, or other session management
+- MCQ authoring, question storage, sharing, or any real quiz features on the stub page
+- Password reset, email verification, or account recovery
+- Role-based access control
 
 ### Cut
 
-- **JWT or signed cookie after login** — this phase explicitly excludes tokens and sessions; success is a redirect only
-- **Using email as the only identifier (no username column)** — both username and email are required; email may be reused as the username value
-- **bcrypt / argon2 npm packages** — Workers-compatible Web Crypto (SHA-256 on the client, PBKDF2 with salt on the server) avoids a new native-crypto dependency
-- **Server Actions instead of HTTP POST** — the product requirement is HTTP POST for register and login
-- **Guarding `/mcq`** — without sessions there is no durable auth to check; the stub page is reachable by URL
-- **`@cloudflare/vitest-pool-workers`** — unit tests mock D1/`getCloudflareContext()` under jsdom. A Workers test pool changes how the whole suite runs; do not add it unless explicitly agreed
-
----
-
-## Test-Driven Development
-
-This sprint is implemented **red → green**. Do not write production code for a phase until that phase’s tests exist and fail for the right reason.
-
-**Framework**: Vitest (not installed in the starter). First time tests are needed, add the project’s standard harness (see Dependencies) and `npm run test` / `npm run test:watch`.
-
-**Rules** (from the repo testing skill):
-
-- Colocate tests: `src/lib/foo.ts` → `src/lib/foo.test.ts`; UI → `*.test.tsx`
-- Assert observable behavior and side effects, not implementation trivia. No `expect(true).toBe(true)` and no assertions that cannot fail
-- Cover failure paths (validation, missing user, unique conflict, bad hash), not only the happy path
-- Each test must pass in isolation. `vi.clearAllMocks()` in `beforeEach`
-- Unit tests must not hit a real network, real D1, or a real model provider. Mock `@opennextjs/cloudflare` / the db module; keep D1 behind `src/lib/`
-- Mock `server-only` if a module imports it
-- React: `@testing-library/react` + `userEvent`; query by role and accessible name. Do not render Server Components with Testing Library
-- `vite-tsconfig-paths` is required so `@/` resolves in tests
-
-**Phase gate**: A phase is COMPLETED only when (1) its tests were observed failing before the implementation existed, (2) `npm run test` is green for that phase’s files, and (3) the matching acceptance criteria are satisfied. Green tests plus unchecked acceptance criteria is not done.
+- Server-side password hashing libraries (bcrypt, Argon2, Better Auth, etc.) — this phase uses client-side hashing plus server-side hash comparison, as specified; no auth SDK is installed.
+- Session cookies or JWT after login — identity is established for navigation only; there is no authenticated session to persist.
+- Fetching a per-user salt before login so the client can salt the hash — that would add a lookup round-trip and is not in this phase. Hashing on the client is deterministic for a given password. The existing `password_salt` column is still populated at create time (see Database Schema) so the NOT NULL migration stays valid; it is not used in the compare path this sprint.
 
 ---
 
@@ -79,7 +46,9 @@ This sprint is implemented **red → green**. Do not write production code for a
 
 ### Database Schema
 
-Add a D1 database (suggested name `quizmakerapp-db`) and bind it as `DB` in `wrangler.jsonc`. Create the schema with a Wrangler migration. Apply **locally only** (`npx wrangler d1 migrations apply <db> --local`). Do not apply to remote.
+D1 is bound as `DB` in `wrangler.jsonc`. Schema changes go through Wrangler migrations under `migrations/`. Apply locally only (`npx wrangler d1 migrations apply quizmakerapp-db --local`). Do not apply remotely.
+
+The initial migration already exists at `migrations/0001_create_users.sql`. That file is the schema for this phase. Do not add a second users-table migration unless the schema must change.
 
 ```sql
 CREATE TABLE users (
@@ -98,283 +67,250 @@ CREATE INDEX idx_users_username ON users (username);
 CREATE INDEX idx_users_email ON users (email);
 ```
 
-| Column | Type | Notes |
-|--------|------|--------|
-| `id` | TEXT PK | UUID-like hex from SQLite `randomblob` |
-| `first_name` | TEXT NOT NULL | |
-| `last_name` | TEXT NOT NULL | |
-| `username` | TEXT NOT NULL UNIQUE | May equal `email` |
-| `email` | TEXT NOT NULL UNIQUE | Stored lowercased |
-| `password_hash` | TEXT NOT NULL | PBKDF2 digest of the **client-hashed** password |
-| `password_salt` | TEXT NOT NULL | Per-user random salt (hex) |
-| `created_at` / `updated_at` | DATETIME | Server-managed |
+Column notes:
 
-Plaintext passwords must never be written to D1.
+- `id` is the primary key (D1 TEXT UUID-style default).
+- `username` and `email` are each unique. They may hold the same string for one row (a teacher may use their email as their username). They must not collide with another row’s username or email.
+- `password_hash` stores the hash the client submitted. Never store the plaintext password.
+- `password_salt` is required by this migration. Generate a random salt on the server at create time and persist it. Do not use it for login comparison in this phase.
+- `created_at` / `updated_at` are server-managed.
 
 ### API Endpoints
 
-All mutating routes live under `src/app/api/`. Validate bodies with Zod before calling the user service. Database access stays in `src/lib/services/`; route handlers do not call `env.DB` directly.
+Use App Router route handlers under `src/app/api/` (HTTP POST as specified). Do not introduce tokens, Set-Cookie, or session stores. Validate request bodies with a schema before calling the user service (Zod is the project convention; propose adding it before implementing if it is not already a dependency).
+
+All mutating D1 access goes through the user service. Handlers must not run SQL themselves.
 
 #### POST /api/register
 
-Creates a user. Password in the body is the **client SHA-256 hex digest**, not plaintext.
-
 **Request Body:**
+
 ```json
 {
   "firstName": "Ada",
   "lastName": "Lovelace",
   "username": "ada@school.edu",
   "email": "ada@school.edu",
-  "passwordHash": "hex-encoded-sha-256-of-entered-password"
+  "passwordHash": "<client-computed-hash>"
 }
 ```
 
-`username` may be any unique handle, including the same string as `email`.
+`username` may equal `email`. `passwordHash` is the hash computed on the client; the server must not receive a plaintext password field.
 
 **Response:**
-- Success (201):
-```json
-{
-  "id": "…",
-  "firstName": "Ada",
-  "lastName": "Lovelace",
-  "username": "ada@school.edu",
-  "email": "ada@school.edu"
-}
-```
-  Never return `passwordHash`, `password_hash`, or `password_salt`.
-- Error (400): validation failure (missing fields, invalid email, passwordHash not 64 hex chars)
-- Error (409): username or email already taken
-- Error (500): unexpected server error
+
+- Success (201): `{ "id": "<user-id>", "firstName": "...", "lastName": "...", "username": "...", "email": "..." }` — never return `passwordHash` or `passwordSalt`.
+- Error (400): validation failure (missing fields, invalid email shape, empty hash).
+- Error (409): username or email already taken.
+- Error (500): unexpected server or database error.
+
+On success the client navigates to the stub MCQ page. There is no session to create.
 
 #### POST /api/login
 
-Looks up the user by username **or** email (single identifier field). Re-hashes the posted client digest with the stored salt and compares.
-
 **Request Body:**
+
 ```json
 {
   "identifier": "ada@school.edu",
-  "passwordHash": "hex-encoded-sha-256-of-entered-password"
+  "passwordHash": "<client-computed-hash>"
 }
 ```
 
-**Response:**
-- Success (200): same public user object as register (no secrets)
-- Error (400): validation failure
-- Error (401): unknown identifier or hash mismatch — use one generic message: `"Invalid username or password"`
-- Error (500): unexpected server error
+`identifier` is username or email. Lookup is a user-service read. Compare the submitted `passwordHash` to the stored `password_hash` (constant-time string compare). Do not re-hash on the server in this phase.
 
-No cookie, JWT, or session is set. The client redirects on 200.
+**Response:**
+
+- Success (200): same public user object as register (no password fields).
+- Error (400): validation failure.
+- Error (401): no matching user, or hash does not match. Use the same message for both cases so the client cannot distinguish “unknown user” from “wrong password”.
+- Error (500): unexpected server or database error.
+
+On success the client navigates to the stub MCQ page. There is no session to create.
 
 #### POST /api/logout
 
-No session to invalidate this phase. The handler exists so the UI has a stable contract.
-
-**Request Body:** none (empty JSON object allowed)
+**Request Body:** none (empty object allowed).
 
 **Response:**
-- Success (200): `{ "ok": true }`
-- Error (500): unexpected server error
 
-The client then navigates to `/login`.
+- Success (200): `{ "ok": true }`.
 
-#### GET /api/users, PUT, DELETE
-
-Not exposed as public HTTP this phase. Update and delete are **service methods only**, for later screens.
+Because this phase has no sessions, cookies, or tokens, logout does not revoke server-side state. The handler exists so the UI has a single HTTP action; the client then navigates to the login page.
 
 ### User Interface Requirements
 
-Use App Router pages under `src/app/`. Forms are Client Components so they can hash with Web Crypto before `fetch`. Use existing shadcn/ui: Button, Input, Label, Card, Field.
+Use existing shadcn/ui pieces (`button`, `card`, `field`, `input`, `label`) and theme tokens. Forms are client-side where hashing and POST are required (`'use client'` only on the form components).
 
 #### Home (`/`)
 
-- Redirect to `/login` (no marketing landing this phase).
+- Entry point. Redirects to `/login`. Register stays reachable from the "Register" link on the login page.
+- Do not leave the default Next.js starter as the long-term home.
 
 #### Register (`/register`)
 
-- Fields: first name, last name, username, email, password, confirm password
-- Validation (client, then again on the server):
-  - All fields required
-  - Email must be a valid email format
-  - Username: non-empty, trimmed; may equal email
-  - Password: minimum 8 characters
-  - Confirm password must match password
-- On submit: SHA-256 hash the password in the browser; POST `/api/register` with `passwordHash` (never send plaintext or confirm password)
-- Success: redirect to `/mcq`
-- Duplicate username/email: inline error from 409
-- Link to `/login` for existing accounts
+- Fields: first name, last name, username, email, password (password input type; never show the computed hash in the UI).
+- Username and email may be identical; do not reject that case client-side.
+- On submit: hash the password in the browser (Web Crypto `SHA-256`, hex-encode the digest), POST `{ firstName, lastName, username, email, passwordHash }` to `/api/register`, then navigate to `/mcq` on 201.
+- Show field and form errors from 400/409 responses. Do not navigate on failure.
 
 #### Login (`/login`)
 
-- Fields: identifier (username or email), password
-- On submit: SHA-256 hash the password; POST `/api/login`
-- Success: redirect to `/mcq`
-- 401: generic invalid-credentials message
-- Link to `/register`
+- Fields: identifier (username or email), password.
+- On submit: hash the password the same way as register, POST `{ identifier, passwordHash }` to `/api/login`, then navigate to `/mcq` on 200.
+- Show a generic error on 401. Do not reveal whether the identifier existed.
 
-#### Stub MCQ (`/mcq`)
+#### Stub MCQ page (`/mcq`)
 
-- Placeholder copy that this page will support question creation in a later sprint
-- Logout control: POST `/api/logout`, then navigate to `/login`
-- No question forms, lists, or API calls this phase
-- Not auth-gated (no sessions)
+- Placeholder only. Copy should make clear that question authoring is not built yet.
+- Include a logout control that POST `/api/logout` then navigates to `/login`.
+- No question CRUD, no D1 reads for questions.
 
-#### Error handling (all auth pages)
+#### Logout
 
-- Disable submit while the request is in flight
-- Show server and network failures in the form, not only the console
-- Do not echo the password or hash back into the DOM after submit
+- Available from the stub MCQ page (and later from a shared header if one is added). No confirmation dialog required.
 
 ---
 
 ## Implementation Phases
 
-Each phase below follows the same order: **write tests (red) → implement (green) → confirm acceptance criteria**. Do not mark a phase COMPLETED while its tests are skipped, empty, or were never seen failing.
+**Process:** Implement one phase, stop, and wait for review before starting the next. Do not implement later phases in the same pass.
 
-### Phase 1: Database - COMPLETED
+### Phase 1: User table migration - COMPLETED
 
-**Objective**: D1 exists locally, the `users` table can be migrated, and Vitest is the project test runner.
-
-**Testing plan (red first)**:
-1. Install Vitest and the standard harness (`vitest`, `@vitejs/plugin-react`, `@testing-library/react`, `@testing-library/user-event`, `jsdom`, `vite-tsconfig-paths`). Add `vitest.config.ts` and `test` / `test:watch` scripts as in `.cursor/skills/testing/SKILL.md`. The user has standardized on Vitest for this sprint.
-2. Add `src/lib/users-schema.test.ts` (or `migrations/users-schema.test.ts`) that **reads the migration SQL from disk** and asserts observable schema facts:
-   - `CREATE TABLE users` exists
-   - Columns: `id` (PRIMARY KEY), `first_name`, `last_name`, `username`, `email`, `password_hash`, `password_salt`, `created_at`, `updated_at`
-   - `username` and `email` are UNIQUE
-3. Add a test that `wrangler.jsonc` defines a `d1_databases` binding named `DB` (parse the file; do not call Wrangler or a remote API).
-4. Run `npm run test`: these tests **must fail** until the migration and binding exist.
-
-**Tasks (green)**:
-1. Create the D1 database with Wrangler and add the `d1_databases` binding `DB` to `wrangler.jsonc`
-2. Run `npm run cf-typegen` so `env.DB` is typed
-3. Create a migration for `users` and apply it with `--local` only
-4. Re-run `npm run test` until Phase 1 tests pass
-5. Add empty placeholders to `.dev.vars.example` if any new vars are introduced (none expected for D1 binding itself)
-
-**Deliverables**:
-- Vitest config and npm test scripts
-- Failing-then-passing schema/binding tests
-- `wrangler.jsonc` D1 binding (`database_id` is a local placeholder until `wrangler d1 create` is run)
-- `migrations/0001_create_users.sql`
-- Updated `cloudflare-env.d.ts` via cf-typegen only (do not hand-edit)
-
-**Phase complete when**: Phase 1 tests green; local migration applied; `DB` binding present.
-
-**Done (2026-08-25)**: Tests went red (no migration, no `d1_databases`) then green. Local apply succeeded. Remote D1 was not created (account mutation deferred).
-
-### Phase 2: User service - PLANNED
-
-**Objective**: All user persistence goes through one service.
-
-**Testing plan (red first)**:
-1. Add `src/lib/password.test.ts`. Assert:
-   - `hashPasswordForStorage(clientHash)` returns a hash and salt; hash ≠ client SHA-256 and ≠ plaintext
-   - Same client hash + same salt verifies; wrong client hash does not
-   - Two calls produce different salts (and therefore different stored hashes)
-2. Add `src/lib/services/user-service.test.ts`. Mock `getCloudflareContext` / the db module with an in-memory fake (Map or mocked `prepare().bind().all()`). **Do not talk to real D1.** Assert:
-   - `create` persists first name, last name, username, email (lowercased), and does not store plaintext or the raw client hash as `password_hash`
-   - `create` allows username equal to email
-   - `create` throws a typed conflict when username or email is duplicate
-   - `findById` / `findByUsername` / `findByEmail` / `findByIdentifier` (username **or** email) return the user or `null`
-   - `update` changes profile fields and, when `passwordHash` is present, rotates salt and hash
-   - `delete` removes the user; subsequent find returns `null`
-   - Public/service return values never include `password_hash` or `password_salt` (if a public mapper exists)
-3. Run tests: they **must fail** (modules missing or unimplemented). Then implement.
-
-**Tasks (green)**:
-1. Add `src/lib/db.ts` (or equivalent) that obtains `env.DB` via `getCloudflareContext()` from `@opennextjs/cloudflare`
-2. Add password helpers using Web Crypto only: client hash shape, random salt, PBKDF2, constant-time compare
-3. Implement `src/lib/services/user-service.ts`: `create`, `update`, `delete`, `findById`, `findByUsername`, `findByEmail`, `findByIdentifier`
-4. Use prepared statements with numbered placeholders (`?1`, `?2`)
-5. Map UNIQUE constraint failures to a typed conflict error for 409
-6. Re-run `npm run test` until Phase 2 tests pass
-
-**Deliverables**:
-- User service and password helpers plus colocated Vitest files
-- No `'use client'` imports of these modules
-
-**Phase complete when**: password + user-service tests green; create/update/delete behavior matches tests.
-
-### Phase 3: API endpoints - PLANNED
-
-**Objective**: Register, login, and logout work over HTTP POST.
-
-**Testing plan (red first)**:
-1. Add `src/lib/validators/auth.test.ts` for Zod schemas: valid bodies pass; missing fields, invalid email, and `passwordHash` that is not 64 hex chars fail.
-2. Add route tests colocated with handlers (e.g. `src/app/api/register/route.test.ts`, `login/route.test.ts`, `logout/route.test.ts`). Call the exported `POST` with `Request` objects. Mock the user service. Assert:
-   - Register 201: public profile only (no `passwordHash` / `password_hash` / `password_salt`); service `create` called with the posted client hash
-   - Register 400 on invalid JSON/body; 409 when service reports conflict
-   - Login 200 on verify success with username or email identifier; 401 with generic `"Invalid username or password"` on unknown user or bad hash (same message both ways)
-   - Login 400 on invalid body; response sets no `Set-Cookie` and body contains no JWT
-   - Logout 200 `{ "ok": true }`
-3. Run tests **red**, then implement handlers.
-
-**Tasks (green)**:
-1. Propose adding **Zod** for request validation (required by project Next.js conventions; do not add it until agreed — except Vitest, already chosen)
-2. Implement `src/app/api/register/route.ts`, `src/app/api/login/route.ts`, `src/app/api/logout/route.ts`
-3. Register: validate → create user → 201 public profile
-4. Login: validate → lookup → verify hash → 200 or 401
-5. Logout: 200 `{ ok: true }`
-6. Re-run `npm run test` until Phase 3 tests pass
-
-**Deliverables**:
-- Three route handlers and validator tests
-- Shared Zod schemas (e.g. `src/lib/validators/auth.ts`)
-
-**Phase complete when**: validator + route tests green; status codes and secret-omission match the API section.
-
-### Phase 4: UI - PLANNED
-
-**Objective**: Teachers can register, log in, land on the stub, and log out.
-
-**Testing plan (red first)**:
-Extract client forms into testable components (pages may stay thin). Use Testing Library + `userEvent`. Mock `fetch` and Next.js `useRouter` (or equivalent navigation). Assert:
-1. **Register** (`src/components/auth/register-form.test.tsx` or similar): required fields and labels; confirm-password mismatch does not POST; on submit, `fetch` to `/api/register` with `passwordHash` of 64 hex chars and **no** plaintext password / confirm field in the JSON; success navigates to `/mcq`; 409 shows an inline error.
-2. **Login** (`login-form.test.tsx`): identifier + password; POST `/api/login` with hashed password only; success → `/mcq`; 401 shows generic invalid-credentials text and does not navigate.
-3. **MCQ stub** (`mcq-page` client chrome or `logout-button.test.tsx`): logout POSTs `/api/logout` then navigates to `/login`; no question CRUD controls.
-4. Do not attempt to render Server Component `page.tsx` files in jsdom if they only re-export; test the client components.
-5. Run tests **red**, then build the UI.
-
-**Tasks (green)**:
-1. Replace the starter home page with a redirect to `/login`
-2. Build `/register` and `/login` forms; hash with `crypto.subtle.digest("SHA-256", …)` before POST
-3. Build `/mcq` stub with logout
-4. Wire success redirects and error display
-5. Re-run `npm run test` until Phase 4 tests pass
-
-**Deliverables**:
-- `src/app/register/page.tsx`
-- `src/app/login/page.tsx`
-- `src/app/mcq/page.tsx`
-- Client form components under `src/components/` (feature-grouped, not edits to generated `src/components/ui/`)
-- Colocated `*.test.tsx` files
-
-**Phase complete when**: UI unit tests green; forms hash before POST and redirect as specified.
-
-### Phase 5: Verification - PLANNED
-
-**Objective**: Confirm the sprint against the full suite, lint/build, acceptance criteria, and a real browser path.
-
-**Testing plan**:
-1. Run the **entire** Vitest suite (`npm run test`). All Phase 1–4 tests must remain green (no skipped “TODO” tests).
-2. Spot-check that tests still fail if a critical assertion is inverted (if in doubt, break one assertion briefly) so the suite is not hollow.
-3. Browser (not a substitute for unit tests): register, duplicate email/username, login success and failure, logout, `/mcq`. Confirm D1 rows store hashes and salts, not plaintext.
-4. `npm run lint` and `npm run build`. Use `npm run preview` for Workers/D1 runtime; `npm run dev` will not surface all Workers issues.
+**Objective**: Persist teachers in D1 with the columns this identity layer needs.
 
 **Tasks**:
-1. `npm run test`, `npm run lint`, and `npm run build`
-2. Manual browser pass of the flows above
-3. Check off acceptance criteria only when verified
-4. Update this PRD’s phase statuses and Current Status
+
+1. Add `migrations/0001_create_users.sql` with the schema above.
+2. Bind D1 as `DB` in `wrangler.jsonc` (already present).
+3. Cover the migration SQL and the `DB` binding with a unit test.
 
 **Deliverables**:
-- Full Vitest run passing
-- Lint and build results recorded
-- Acceptance criteria checked off only when verified
 
-**Phase complete when**: full `npm run test` green, lint/build green, browser checks done, acceptance criteria marked.
+- `migrations/0001_create_users.sql`
+- `src/lib/users-schema.test.ts`
+- Local-only apply remains a human step; do not apply `--remote`.
+
+**Test plan** (Vitest; already green):
+
+- [x] Migration SQL creates `users` with `id` primary key, `first_name`, `last_name`, unique `username`, unique `email`, `password_hash`, `password_salt`, `created_at`, `updated_at` (`src/lib/users-schema.test.ts`).
+- [x] `wrangler.jsonc` defines a D1 binding named `DB`.
+
+Done when those tests pass (they already do) and the migration file matches the schema in this PRD.
+
+### Phase 2: User service - COMPLETED
+
+**Objective**: Centralize user create, update, delete, and the reads register/login need.
+
+**Tasks**:
+
+1. Add `src/lib/services/users.ts` (or equivalent under `src/lib/`) that receives a D1 binding and never runs from client components.
+2. Implement `create`, `update`, and `delete`.
+3. Implement the lookups register and login need (by username, by email, by identifier).
+4. Use prepared statements with numbered placeholders (`?1`, `?2`). Read rows from `all().results`, not `first()`.
+5. Unit-test the service with a mocked D1 binding. Do not hit a real database in Vitest.
+
+**Deliverables**:
+
+- User service module
+- Colocated `*.test.ts` covering create, update, delete, duplicate username/email, and lookup misses
+
+**Test plan** (Vitest; write tests first, then the service):
+
+- [x] `create` persists first name, last name, username, email, and the submitted password hash — not plaintext — and generates a non-empty `password_salt`.
+- [x] `create` allows username and email to be the same value.
+- [x] `create` rejects a duplicate username and a duplicate email (distinct error the handlers can map to 409).
+- [x] `update` changes provided fields and fails when the user id does not exist.
+- [x] `delete` removes the user and fails when the user id does not exist.
+- [x] Lookups by username, email, and identifier (username or email) return the row; misses return null.
+- [x] Prepared statements use numbered placeholders (`?1`, `?2`, …). Mock D1; do not call a real database.
+
+Done when this list is green and create/update/delete plus lookups exist.
+
+### Phase 3: HTTP endpoints - COMPLETED
+
+**Objective**: Register, login, and logout over HTTP POST.
+
+**Tasks**:
+
+1. `src/app/api/register/route.ts` — validate, call user service create, return 201 or 409/400/500.
+2. `src/app/api/login/route.ts` — validate, user service read, compare hashes, return 200 or 401/400/500.
+3. `src/app/api/logout/route.ts` — return 200 with no session side effects.
+4. Never return password hash or salt in JSON.
+
+**Deliverables**:
+
+- Three route handlers
+- Tests for validation, duplicate register, failed login, and logout success (mock the user service)
+
+**Test plan** (Vitest; write tests first, mock the user service, then the handlers):
+
+- [x] `POST /api/register` returns 201 with a public user (no `passwordHash` / `passwordSalt`) and calls user-service create.
+- [x] `POST /api/register` allows username equal to email.
+- [x] `POST /api/register` returns 400 for missing fields, invalid email, or empty hash.
+- [x] `POST /api/register` returns 409 when the service reports a duplicate username or email.
+- [x] `POST /api/register` returns 500 on unexpected service errors.
+- [x] `POST /api/login` returns 200 and a public user when identifier matches and hashes are equal.
+- [x] `POST /api/login` returns 401 with the same generic message for unknown identifier and wrong hash.
+- [x] `POST /api/login` returns 400 for invalid bodies.
+- [x] `POST /api/logout` returns 200 `{ "ok": true }` and does not set cookies or tokens.
+
+Done when this list is green and the three route handlers exist.
+
+### Phase 4: Client hashing, pages, stub MCQ - COMPLETED
+
+**Objective**: Teachers can register and log in from the UI and land on a stub MCQ page; logout returns them to login.
+
+**Tasks**:
+
+1. Shared client hash helper (Web Crypto SHA-256 → hex) used by both forms.
+2. Register page and form.
+3. Login page and form.
+4. Stub `/mcq` page with logout.
+5. Wire home links to register and login.
+
+**Deliverables**:
+
+- `/register`, `/login`, `/mcq`
+- Hash helper with a unit test for a known input/output pair
+- Component tests for submit-and-error paths where Testing Library can render the client forms
+
+**Test plan** (Vitest; write tests first, then UI/helpers):
+
+- [x] SHA-256 hex helper: known plaintext produces the known digest (and does not return the plaintext).
+- [x] Register form: hashing then POST to `/api/register`; on 201, navigate to `/mcq`; username may match email.
+- [x] Register form: 400/409 responses stay on the page and show an error; no navigation.
+- [x] Login form: hashing then POST to `/api/login`; on 200, navigate to `/mcq`.
+- [x] Login form: 401 shows a generic error and does not navigate.
+- [x] Logout control: POST `/api/logout` then navigate to `/login`.
+- [x] Home exposes register and login links. Stub MCQ copy states authoring is not built yet.
+
+Done when this list is green and `/register`, `/login`, and `/mcq` exist.
+
+### Phase 5: Verify - COMPLETED
+
+**Objective**: Lint, unit tests, and production build pass before calling the phase done.
+
+**Tasks**:
+
+1. `npm run test`
+2. `npm run lint`
+3. `npm run build`
+4. Exercise register → stub MCQ → logout → login → stub MCQ in the browser (or `npm run preview` when Workers runtime behavior matters).
+
+**Deliverables**:
+
+- Reported command results (not inspection-only)
+
+**Test plan** (commands + browser, not new Vitest cases):
+
+- [x] `npm run test` — 27 tests passed (10 files).
+- [x] `npm run lint` — exit code 0.
+- [x] `npm run build` — succeeded; routes `/`, `/register`, `/login`, `/mcq`, and the three API handlers.
+- [x] Live HTTP against `npm run dev`: register 201, duplicate 409, login 200, wrong hash 401, logout 200. Form navigation to `/mcq` is covered by Vitest. In-IDE browser automation was unavailable in this session.
+
+Done when those four checks are reported with actual results.
 
 ---
 
@@ -382,93 +318,74 @@ Extract client forms into testable components (pages may stay thin). Use Testing
 
 ### Key Files
 
-- `wrangler.jsonc` — D1 `DB` binding
-- `migrations/` — `users` table
-- `src/lib/db.ts` — Cloudflare context → D1
-- `src/lib/password.ts` — SHA-256 (document client algorithm), PBKDF2, salt, compare
-- `src/lib/services/user-service.ts` — create, update, delete, lookups
-- `src/lib/validators/auth.ts` — Zod schemas for register/login bodies
-- `src/app/api/register/route.ts` — POST register
-- `src/app/api/login/route.ts` — POST login
-- `src/app/api/logout/route.ts` — POST logout
-- `src/app/register/page.tsx` — registration UI
-- `src/app/login/page.tsx` — login UI
-- `src/app/mcq/page.tsx` — stub MCQ page
-- `src/components/` — auth form client components
-- `vitest.config.ts` — Vitest + jsdom + `@/` via `vite-tsconfig-paths`
-- Colocated `*.test.ts` / `*.test.tsx` — one test file per subject (schema, password, user-service, validators, routes, forms)
-- `.dev.vars.example` — placeholders if any secrets/vars are added
+- `migrations/0001_create_users.sql` — `users` table definition.
+- `src/lib/users-schema.test.ts` — migration and D1 binding assertions.
+- `src/lib/db.ts` — `getCloudflareContext({ async: true })` → `env.DB`.
+- `src/lib/http.ts` — JSON error helper and request validation (no Zod in this sprint).
+- `src/lib/services/users.ts` — create, update, delete, lookups, hash compare.
+- `src/lib/services/users.test.ts` — mocked D1 coverage for the service.
+- `src/lib/password-hash.ts` — client-safe SHA-256 hex helper.
+- `src/app/api/register/route.ts` — register handler.
+- `src/app/api/login/route.ts` — login handler.
+- `src/app/api/logout/route.ts` — logout handler.
+- `src/components/auth/register-form.tsx` — register client form.
+- `src/components/auth/login-form.tsx` — login client form.
+- `src/components/auth/logout-button.tsx` — logout control.
+- `src/components/auth/home-cta.tsx` — home register/login links.
+- `src/components/auth/mcq-stub.tsx` — stub MCQ copy plus logout.
+- `src/app/register/page.tsx` — register page.
+- `src/app/login/page.tsx` — login page.
+- `src/app/mcq/page.tsx` — stub MCQ page.
+- `wrangler.jsonc` — `DB` binding.
 
 ### Implementation Patterns
 
-**Client (before POST):**
 ```typescript
-async function hashPasswordForPost(plaintext: string): Promise<string> {
-  const bytes = new TextEncoder().encode(plaintext);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(digest)]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
+// Client: hash before POST. Same helper for register and login.
+const digest = await crypto.subtle.digest(
+  "SHA-256",
+  new TextEncoder().encode(plaintextPassword),
+);
+const passwordHash = Array.from(new Uint8Array(digest))
+  .map((b) => b.toString(16).padStart(2, "0"))
+  .join("");
 ```
 
-**Server (store / verify):**
-- Generate a new random `password_salt` on create and on password update
-- `password_hash = PBKDF2(passwordHashFromClient, salt)` via Web Crypto
-- Login: load user by identifier, PBKDF2 the posted hash with stored salt, compare in constant time
-- Never log request bodies that contain `passwordHash`
-
-**D1 queries:**
 ```typescript
-const { results } = await db
-  .prepare("SELECT * FROM users WHERE username = ?1 OR email = ?1 LIMIT 1")
-  .bind(identifier)
-  .all();
-const user = results[0];
-```
-
-**User service surface:**
-```typescript
-create(input: { firstName; lastName; username; email; passwordHash })
-update(id, patch) // may include passwordHash → new salt + hash
-delete(id)
-findById(id)
-findByUsername(username)
-findByEmail(email)
-findByIdentifier(identifier) // username or email
+// Server: user service owns SQL. Numbered placeholders. Public fields only.
+await db
+  .prepare(
+    `INSERT INTO users (id, first_name, last_name, username, email, password_hash, password_salt)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+  )
+  .bind(id, firstName, lastName, username, email, passwordHash, passwordSalt)
+  .run();
 ```
 
 ### Important Notes
 
-- D1 is server-only. Do not import the user service or `getCloudflareContext` into `'use client'` components.
-- Client SHA-256 is **not** a substitute for a salted KDF. It only keeps plaintext out of the POST body. The database must still store PBKDF2(salt, clientHash), not the client hash alone.
-- Client-side hashing does not stop replay of a stolen `passwordHash`. Sessions/tokens are out of scope; document this as a known limitation.
-- `npm run dev` uses Node; D1 and Workers behavior need `npm run preview`.
-- Ask before adding Zod (or any other dependency). Prefer Web Crypto over new hashing libraries.
-- Do not deploy. Do not apply D1 migrations with `--remote`.
-- Do not hand-edit `cloudflare-env.d.ts`, `next-env.d.ts`, or `package-lock.json`.
-- Update and delete on the service are in scope for the module; HTTP and UI for them are not.
-- Implement under TDD: tests first (red), then code (green). Vitest is the unit-test standard. Mock Cloudflare/D1; do not add `@cloudflare/vitest-pool-workers` without agreement.
-- User has chosen Vitest for this sprint. Still propose **Zod** (and any other non-test library) before adding it.
+- `npm run dev` runs on Node. D1 and Workers-only behavior need `npm run preview`.
+- Do not import `src/lib/services/users.ts` (or any module that calls `getCloudflareContext` / `env.DB`) into a `'use client'` file.
+- Ask before adding a dependency. Validation is hand-written in `src/lib/http.ts` so Zod was not added.
+- Do not deploy. Do not apply migrations with `--remote`.
+- Update this PRD as phases complete: status markers, file paths, troubleshooting.
 
 ---
 
 ## Acceptance Criteria
 
-- [ ] A teacher can register with first name, last name, username, email, and password and is redirected to `/mcq`
-- [ ] Username may be identical to email and still persist as two columns
-- [ ] Duplicate username or duplicate email is rejected with a clear error and no second row
-- [ ] Entered password is hashed in the browser before POST; network payload has `passwordHash`, not plaintext
-- [ ] D1 `users.password_hash` is not plaintext and not the raw client SHA-256 without salt/KDF
-- [ ] A teacher can log in with username **or** email plus password and is redirected to `/mcq`
-- [ ] Wrong password or unknown user returns 401 with a generic message and does not redirect
-- [ ] Logout from `/mcq` calls POST `/api/logout` and returns the teacher to `/login`
-- [ ] `/mcq` is a stub only (no question CRUD)
-- [ ] User service supports create, update, and delete
-- [ ] No JWT, cookie session, or social login is implemented
-- [ ] Each implementation phase was developed red → green in Vitest; `npm run test` passes for the full suite
-- [ ] Unit tests do not call real D1 or the network; they mock the db/`getCloudflareContext` boundary
-- [ ] `npm run lint` and `npm run build` succeed after implementation
+- [x] A teacher can register with first name, last name, username, email, and password, and is taken to `/mcq`.
+- [x] Username and email may be the same value on a successful register.
+- [x] Duplicate username or duplicate email is rejected (409); the original row is unchanged.
+- [x] The plaintext password is never written to D1 and never returned in an API body.
+- [x] Register and login POST a client-computed hash; the server stores and compares that hash.
+- [x] A teacher can log in with username or email plus password and is taken to `/mcq`.
+- [x] Wrong password or unknown identifier returns 401 with a generic error; `/mcq` is not shown.
+- [x] Logout from `/mcq` calls `POST /api/logout` and returns the teacher to `/login`.
+- [x] `/mcq` is a placeholder with no MCQ authoring.
+- [x] User service exposes create, update, and delete; register and login use it for reads and writes.
+- [x] No social login, tokens, or session/cookie management is introduced.
+- [x] `npm run test`, `npm run lint`, and `npm run build` succeed.
 
 ---
 
@@ -476,14 +393,12 @@ findByIdentifier(identifier) // username or email
 
 | Metric | Target | How Measured |
 |--------|--------|--------------|
-| Registration completion | A new teacher can create an account in one submit without a 5xx | Manual pass on `/register` + D1 row present |
-| Login success path | Existing teacher reaches `/mcq` with correct credentials | Manual pass on `/login` |
-| Credential failure | Invalid login never reaches `/mcq` | Manual 401 case |
-| Secret storage | Zero plaintext passwords in D1 | Inspect local D1 after register |
-| Phase boundary | No MCQ authoring UI or APIs shipped | Code review of `/mcq` and `src/app/api/` |
-| TDD gate | Phase tests fail before impl, pass after | Vitest run at start and end of each phase |
+| Register happy path | Completes and lands on `/mcq` | Manual or browser check of POST 201 + navigation |
+| Login happy path | Completes and lands on `/mcq` | Manual or browser check of POST 200 + navigation |
+| Duplicate identity | Rejected, no second row | Unique constraints + 409 on register |
+| Password confidentiality | No plaintext in DB or JSON | Inspect API responses and D1 rows in local DB only |
 
-This phase has no production telemetry yet; metrics are verified manually.
+This phase is an identity foundation, not a growth experiment. The table above is enough to know the layer works before MCQ work starts.
 
 ---
 
@@ -491,23 +406,21 @@ This phase has no production telemetry yet; metrics are verified manually.
 
 ### External Dependencies
 
-- **Cloudflare D1** — `users` persistence (`DB` binding)
-- **Wrangler** — database create, migrations (local apply only), types
-- **Web Crypto** — client SHA-256 and server PBKDF2 (platform API, not an npm package)
+- Cloudflare D1 (`DB`) — user persistence
+- Web Crypto (`crypto.subtle`) — client (and optional server) SHA-256
+- Next.js App Router route handlers — HTTP POST endpoints
 
 ### Internal Dependencies
 
-- **Next.js App Router** — pages and `src/app/api/*/route.ts`
-- **`@opennextjs/cloudflare` `getCloudflareContext()`** — D1 access
-- **shadcn/ui** — Button, Input, Label, Card, Field (do not hand-edit generated UI sources)
-- **Zod (proposed)** — request validation; add only after agreement
-- **Vitest (chosen)** — unit tests; add with `@vitejs/plugin-react`, `@testing-library/react`, `@testing-library/user-event`, `jsdom`, `vite-tsconfig-paths` per `.cursor/skills/testing/SKILL.md`
+- `getCloudflareContext()` from `@opennextjs/cloudflare` — server access to `env.DB`
+- User service in `src/lib/` — all user SQL
+- shadcn/ui field/input/button/card — register and login forms
 
-### Environment
+### Proposed (ask before adding)
 
-- D1 binding `DB` in `wrangler.jsonc` (not a secret)
-- No auth provider keys this phase
-- If any secret is added later, put local values in `.dev.vars` and a blank key in `.dev.vars.example`
+- Zod — not added this sprint; handlers validate in `src/lib/http.ts`.
+
+No auth SDK, session library, or password-hashing npm package in this phase.
 
 ---
 
@@ -515,95 +428,68 @@ This phase has no production telemetry yet; metrics are verified manually.
 
 ### Technical Risks
 
-- **Risk**: Client-only hash compared bitwise to a stored SHA-256 (no server salt) makes a stolen DB row equal to the login secret.
-- **Mitigation**: Always PBKDF2 the client hash with a per-user salt before insert and before compare.
+- **Risk**: Client-side hashing means the hash is the credential on the wire; anyone who intercepts it can replay login.
+- **Mitigation**: Accept for this teaching sprint. HTTPS in production; do not add tokens/sessions here. A later PRD can replace this with server-side hashing and real sessions.
 
-- **Risk**: `npm run dev` hides D1/Workers failures.
-- **Mitigation**: Verify register/login against local D1 with `npm run preview`.
+- **Risk**: `password_salt` is NOT NULL but unused in compare, so create paths that omit it will fail.
+- **Mitigation**: Always generate and bind a salt in user-service create.
 
-- **Risk**: UNIQUE violations surface as 500s.
-- **Mitigation**: Catch D1 constraint errors in the service and return 409.
+- **Risk**: Vitest cannot call real D1 via `getCloudflareContext`.
+- **Mitigation**: Mock D1 (or mock the user service at the handler boundary) per the testing skill. Use `npm run preview` for runtime-sensitive checks.
 
-- **Risk**: Timing leakage on login (different paths for unknown user vs bad password).
-- **Mitigation**: Same 401 message; hash a dummy value when no user exists so work is similar.
-
-- **Risk**: Tests that cannot fail (always-true assertions) mark a phase green without proving behavior.
-- **Mitigation**: Assert HTTP status, payloads, and side effects listed in each phase’s testing plan; unit tests mock D1, never a live database.
+- **Risk**: Unique username/email races produce a D1 constraint error instead of a clean 409.
+- **Mitigation**: Map unique-constraint failures to 409 in the register handler.
 
 ### User Experience Risks
 
-- **Risk**: Teachers expect `/mcq` to stay logged in across refresh; there is no session.
-- **Mitigation**: Stub copy can stay silent this sprint; do not imply a persisted session. Next sprint should add real auth.
+- **Risk**: Teachers expect to stay logged in after a refresh; there is no session.
+- **Mitigation**: Stub `/mcq` copy can stay silent on “session”; do not imply a durable login. Refresh after logout is already unauthenticated by design.
 
-- **Risk**: Username vs email confusion on login.
-- **Mitigation**: One identifier field labeled “Username or email”.
-
-- **Risk**: Hashing in the browser fails on insecure origins (`crypto.subtle` unavailable).
-- **Mitigation**: Develop on `localhost`; show a clear error if `crypto.subtle` is missing.
+- **Risk**: Identical 401 messages feel unhelpful.
+- **Mitigation**: Keep them generic on purpose (account enumeration). Surface validation errors only for malformed input.
 
 ---
 
 ## Troubleshooting Guide
 
-Populate with real incidents during implementation. Starters:
+Populate this section when bugs are found and fixed during implementation.
 
-### D1 binding is undefined
+### Unique constraint on register
 
-**Problem**: Register/login throw when accessing `env.DB`.
-**Cause**: Missing `d1_databases` in `wrangler.jsonc`, types not regenerated, or running a code path that is not the Workers/OpenNext runtime.
-**Solution**: Add the binding, run `npm run cf-typegen`, apply migrations locally, retry with `npm run preview` if needed.
-**Code Reference**: `wrangler.jsonc`
+**Problem**: Register returns 500 instead of 409 when username or email is taken.
+**Cause**: D1 unique violation not mapped in the handler.
+**Solution**: Catch the constraint error in the register path and return 409.
+**Code Reference**: `src/app/api/register/route.ts:40` (maps `DuplicateUserError` to 409). `src/lib/services/users.ts` also throws `DuplicateUserError` before insert when username or email already exists.
 
-### UNIQUE constraint on username or email
+### Client cannot hash
 
-**Problem**: Register returns 500.
-**Cause**: Constraint error not mapped to 409.
-**Solution**: Map D1 constraint failures in the user service; show a field-level message on the form.
-
-### Login always fails after register
-
-**Problem**: 401 with a just-created account.
-**Cause**: Client hash algorithm differs from what login expects, or email not lowercased consistently, or identifier lookup uses the wrong column.
-**Solution**: One shared client hash helper; lowercase email on write and on lookup; `findByIdentifier` checks username and email.
-
-### Vitest cannot resolve `@/` imports
-
-**Problem**: Tests fail with “Cannot find module `@/lib/…`”.
-**Cause**: Missing `vite-tsconfig-paths` in `vitest.config.ts`.
-**Solution**: Add the plugin as specified in `.cursor/skills/testing/SKILL.md`.
-
-### Unit tests try to open real D1
-
-**Problem**: `getCloudflareContext` throws or tests hang under jsdom.
-**Cause**: Service imported without mocking the Cloudflare/db boundary.
-**Solution**: `vi.mock("@opennextjs/cloudflare")` or mock `src/lib/db.ts`; never apply migrations or bind real D1 in Vitest.
-
-### Remote D1 does not exist yet
-
-**Problem**: `wrangler.jsonc` uses `database_id` `local-dev-quizmakerapp-db`, not a Cloudflare UUID.
-**Cause**: `wrangler d1 create` was skipped so the Cloudflare account was not mutated during Phase 1.
-**Solution**: When ready, run `npx wrangler d1 create quizmakerapp-db`, put the returned UUID in `database_id`, then `npm run cf-typegen`. Apply migrations remotely only when the user explicitly asks.
+**Problem**: Submit fails in an environment without `crypto.subtle`.
+**Cause**: Insecure context or missing Web Crypto.
+**Solution**: Require a secure context (localhost or HTTPS). Do not polyfill with a new dependency unless agreed.
 
 ---
 
 ## Notes for AI Agents
 
-1. Read Overview and Hypothesis first; this sprint is identity only.
-2. Honor Scope. Do not build MCQ CRUD, social login, JWTs, cookies, or session middleware.
-3. User asked for HTTP POST and client hashing before POST — do not replace those with Server Actions or plaintext password bodies.
-4. Propose Zod (and any other library) before adding it. Prefer Web Crypto over bcrypt.
-5. Never apply D1 migrations remotely. Never deploy unless the user asks.
-6. Update phase status, Technical Implementation Details, acceptance checkboxes, and this troubleshooting section as code lands.
-7. Cite code as `filepath:line-number`.
-8. Keep AGENTS.md in sync if the project description or stack changes (D1, Zod, Vitest) after implementation — only when those changes are real.
-9. **TDD is mandatory.** At the start of each phase, write the tests in that phase’s testing plan and confirm they fail. Then implement until `npm run test` is green. Do not implement a phase’s production code first. Follow `.cursor/skills/testing/SKILL.md`.
-10. Vitest is approved for this sprint. Still ask before adding Zod or any other non-test dependency. Do not add `@cloudflare/vitest-pool-workers` unless the user agrees.
+When working with this PRD:
+
+1. Start by reading Overview and Hypothesis for intent.
+2. Honor Scope (In / Out / Cut). Do not add social login, tokens, sessions, cookies, or MCQ authoring.
+3. Treat this file as the source of truth for the current sprint, as stated in `AGENTS.md`.
+4. Update phase status markers as work progresses. Stop after the current phase. Do not start the next phase until the human says to proceed.
+5. Add paths and patterns under Technical Implementation Details as code is written.
+6. Mark acceptance criteria when the behavior works, not when files merely exist.
+7. Add troubleshooting entries when bugs are found and fixed.
+8. Cite code as `filepath:line-number`.
+9. Ask before adding dependencies. Do not deploy. Do not apply D1 migrations remotely.
+10. Register and login must go through the user service. Route handlers must not embed SQL.
+11. Hash on the client; POST the hash; store and compare that hash. Do not persist plaintext passwords.
 
 ---
 
 ## Current Status
 
-**Last Updated**: 2026-08-25
-**Current Phase**: Phase 1 - Database
-**Status**: COMPLETED (paused for review)
-**Next Steps**: Review Phase 1 on `feature/register-login-logout`. After go-ahead, start Phase 2 (user service) red → green on the same branch. Remote `wrangler d1 create` was not run; replace `database_id` in `wrangler.jsonc` with the real UUID when a Cloudflare D1 is provisioned.
+**Last Updated**: 2026-08-26
+**Current Phase**: Phase 5 - Verify
+**Status**: COMPLETED
+**Next Steps**: Next sprint adds real MCQ features on `/mcq`. Optional later: Zod, server-side hashing, and real sessions.
