@@ -1,0 +1,753 @@
+Date created: 2026-08-31
+Date last modified: 2026-08-31
+
+# Multiple-Choice Question CRUD - Technical PRD
+
+## Overview/Problem
+
+The previous phase gave teachers an identity: they can register, log in, and log out, and a successful login lands them on `/mcq`. That page is a stub that says authoring is not built yet, so a teacher who signs in can do nothing. There is no way to record a question, correct a typo in one, or remove a question that is no longer used. This phase replaces the stub with a working question bank: a table of every multiple-choice question, and pages to create, edit, preview, and delete them.
+
+---
+
+## Hypothesis
+
+We believe that giving teachers a table of MCQs with create, edit, preview, and delete will turn the stub `/mcq` page into a usable question bank, which is the prerequisite for assembling quizzes in a later phase.
+
+---
+
+## Scope
+
+### In Scope
+
+- Three D1 tables via a numbered migration: `mcqs`, `choices`, and `attempts`.
+- An MCQ service in `src/lib/services/` owning all SQL for `mcqs` and `choices`: list, get by id, create, update, delete.
+- HTTP endpoints for listing, creating, reading, updating, and deleting MCQs. Each MCQ is read and written together with its four choices as one object.
+- `/mcq` rebuilt as a shadcn `Table` listing every MCQ with name, question, and an actions column.
+- An actions column using a three-dot vertical ellipsis `DropdownMenu` with Edit, Preview, and Delete.
+- A Preview dialog showing the name, the question, its four choices, and which one is correct.
+- A Delete confirmation before the row is removed.
+- A "Create" button above the table that navigates to a dedicated create page.
+- A combined create/edit page with Save and Cancel.
+- An empty state when no MCQs exist yet.
+- A small client-side store for the signed-in user id, written at register/login and cleared at logout, so `created_by_user_id` can be sent when an MCQ is created.
+
+### Out of Scope
+
+- **Answering questions.** The `attempts` table is created by this phase's migration, but nothing writes to it. No attempt API, no attempt UI, no scoring, no results view. That is a later phase.
+- Quizzes: grouping MCQs into a quiz, ordering, or assigning them.
+- Question types other than multiple choice (true/false, short answer, matching).
+- Enforcing ownership: filtering to "my questions", or blocking edits and deletes by a different teacher. The author is recorded, not enforced.
+- A student model. `attempts.user_id` points at `users`, which today means teachers.
+- Search, sort, pagination, or filtering of the table.
+- Tags, categories, difficulty levels, or standards alignment.
+- Images, rich text, or LaTeX in question or choice bodies.
+- Bulk import or export.
+- AI-assisted question generation.
+- Soft delete, trash, undo, or revision history.
+
+### Cut
+
+- **Server-derived authorship** — the natural way to fill `created_by_user_id` is from the session, but the previous phase deliberately shipped no sessions, cookies, or tokens. Adding real sessions here would swallow the phase. Instead the client sends the user id it received at login, and the server stores it without being able to verify it. Recorded as a known limitation rather than pretended away.
+- **A variable number of choices (2–6)** — considered when choices became rows, but the count stays fixed at four (A–D). It matches the form teachers use and keeps validation simple. Nothing in the schema hard-codes four, so relaxing it later is a validation change, not a migration.
+- **Pagination** — a single teacher's bank will not exceed a few hundred rows in this teaching project. Adding it now would be unused complexity.
+- **Optimistic UI updates on delete** — the list refetches after a successful delete instead. Simpler, and correctness matters more than perceived speed at this size.
+
+### Revisions to this PRD
+
+- **2026-08-31 (first revision) — record shape.** The original draft had `title` plus an optional `description`. `title` became `name` (a short label) and `description` became `question` (the text a student reads), and `created_by_user_id` was added. `question` is `NOT NULL`, where `description` had been nullable, because an MCQ with no question body is not a valid record.
+- **2026-08-31 (second revision) — three tables.** The single `questions` table became three: `mcqs`, `choices`, and `attempts`. Choices moved out of the MCQ row into their own table, one row per choice, and the correct answer moved with them as `choices.is_correct`. The `questions` table, its `choice_a`–`choice_d` columns, and its `correct_choice` column no longer exist. The table was also renamed from `questions` to `mcqs`.
+- **`attempts` is schema-only this phase.** The table exists so the shape is settled and the foreign keys are in place, but no code reads or writes it yet. See Out of Scope.
+- Migration `0002` was edited in place across both revisions rather than superseded, because it was one sprint old, applied only to the local database, and never deployed.
+
+---
+
+## Technical Requirements
+
+### Database Schema
+
+D1 is bound as `DB` in `wrangler.jsonc`. Schema changes go through Wrangler migrations under `migrations/`. Apply locally only (`npx wrangler d1 migrations apply quizmakerapp-db --local`). Do not apply remotely.
+
+`migrations/0001_create_users.sql` already exists and is untouched by this phase.
+
+```sql
+-- migrations/0002_create_mcq_tables.sql
+
+CREATE TABLE mcqs (
+  id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+  name TEXT NOT NULL,
+  question TEXT NOT NULL,
+  created_by_user_id TEXT NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE choices (
+  id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+  mcq_id TEXT NOT NULL REFERENCES mcqs (id) ON DELETE CASCADE,
+  label TEXT NOT NULL CHECK (label IN ('A', 'B', 'C', 'D')),
+  body TEXT NOT NULL,
+  is_correct INTEGER NOT NULL DEFAULT 0 CHECK (is_correct IN (0, 1)),
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (mcq_id, label)
+);
+
+CREATE TABLE attempts (
+  id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+  mcq_id TEXT NOT NULL REFERENCES mcqs (id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+  choice_id TEXT NOT NULL REFERENCES choices (id) ON DELETE CASCADE,
+  is_correct INTEGER NOT NULL CHECK (is_correct IN (0, 1)),
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX idx_mcqs_created_at ON mcqs (created_at);
+CREATE INDEX idx_mcqs_created_by_user_id ON mcqs (created_by_user_id);
+CREATE INDEX idx_choices_mcq_id ON choices (mcq_id);
+CREATE UNIQUE INDEX idx_choices_one_correct_per_mcq ON choices (mcq_id) WHERE is_correct = 1;
+CREATE INDEX idx_attempts_mcq_id ON attempts (mcq_id);
+CREATE INDEX idx_attempts_user_id ON attempts (user_id);
+```
+
+#### `mcqs`
+
+- `id` is the primary key, using the same TEXT UUID-style default as `users`.
+- `name` is a short label for the record, shown in the first table column. Required.
+- `question` is the question text a student would read. Required.
+- `created_by_user_id` references `users(id)`. The foreign key guarantees the id belongs to a real user; it does **not** guarantee that user made the request, because there is no session. See Risks.
+- `ON DELETE RESTRICT` means deleting a user who authored MCQs fails while those MCQs exist. Deliberate: a shared bank should not lose questions because an account was removed. It changes the behavior of `deleteUser` from the previous phase; see Risks.
+- `created_at` and `created_by_user_id` are write-once. An edit never changes them.
+
+#### `choices`
+
+- One row per option. Four rows per MCQ, labelled `A` through `D`. The count is enforced in validation, not in the schema.
+- `body` holds the option text. It is named `body` rather than `text` because `text` reads as the column type in a `CREATE TABLE` and makes queries confusing.
+- `is_correct` is a 0/1 integer; SQLite has no boolean type. The CHECK keeps it to those two values.
+- `UNIQUE (mcq_id, label)` means an MCQ cannot have two option Bs.
+- `idx_choices_one_correct_per_mcq` is a **partial** unique index over `mcq_id` where `is_correct = 1`. It enforces *at most* one correct answer per MCQ. "Exactly one" cannot be expressed declaratively in SQLite, so validation enforces the "at least one" half.
+- `ON DELETE CASCADE` from `mcqs`: deleting an MCQ removes its choices.
+
+#### `attempts`
+
+- One row per question answered: who answered, which MCQ, which choice they picked, and whether it was right.
+- `is_correct` is stored on the attempt rather than derived by joining to `choices`. A teacher can later fix which choice is correct, and that must not silently rewrite history. The attempt records what was true when it was made.
+- No unique constraint on `(user_id, mcq_id)`: a user may attempt the same MCQ many times, and the history is the point.
+- `user_id` uses `ON DELETE RESTRICT` for the same reason as `mcqs`; `mcq_id` and `choice_id` cascade, so deleting an MCQ removes its attempts along with its choices.
+- **Nothing writes to this table in this phase.** It is created now so the shape and the foreign keys are settled before the answering phase starts.
+
+#### Choice identity and attempt history
+
+Because `attempts.choice_id` points at a choice row, editing an MCQ must **update its existing choice rows in place**, matching on `label`. It must not delete the four rows and insert four new ones — that would cascade the MCQ's attempt history into oblivion. This is a service-level obligation with a test in Phase 2, not something the schema can enforce.
+
+### API Endpoints
+
+App Router route handlers under `src/app/api/mcqs/`. All SQL lives in the MCQ service; handlers validate input, call the service, and map errors to status codes. Validation is hand-written in `src/lib/http.ts` following the existing convention (Zod is still not a dependency).
+
+An MCQ is always read and written together with its choices. There is no separate choices endpoint.
+
+The public MCQ object returned by every endpoint:
+
+```json
+{
+  "id": "…",
+  "name": "Inner planets — order from the Sun",
+  "question": "Which planet is closest to the Sun?",
+  "createdByUserId": "…",
+  "createdAt": "…",
+  "updatedAt": "…",
+  "choices": [
+    { "id": "…", "label": "A", "body": "Mercury", "isCorrect": true },
+    { "id": "…", "label": "B", "body": "Venus", "isCorrect": false },
+    { "id": "…", "label": "C", "body": "Earth", "isCorrect": false },
+    { "id": "…", "label": "D", "body": "Mars", "isCorrect": false }
+  ]
+}
+```
+
+`choices` is always ordered by label.
+
+#### Shared validation rules
+
+Applied to both create and update:
+
+- `name` and `question` are present and non-blank.
+- `choices` has exactly four entries.
+- Labels are exactly `A`, `B`, `C`, `D`, each once.
+- Every `body` is present and non-blank.
+- Exactly one choice has `isCorrect: true`.
+
+Any failure is a 400.
+
+#### GET /api/mcqs
+
+**Request Body:** none.
+
+**Response:**
+
+- Success (200): `{ "mcqs": [ <mcq>, … ] }`, newest first, each with its choices. An empty bank returns `{ "mcqs": [] }`, not a 404.
+- Error (500): unexpected server or database error.
+
+#### POST /api/mcqs
+
+**Request Body:**
+
+```json
+{
+  "name": "Inner planets — order from the Sun",
+  "question": "Which planet is closest to the Sun?",
+  "createdByUserId": "…",
+  "choices": [
+    { "label": "A", "body": "Mercury", "isCorrect": true },
+    { "label": "B", "body": "Venus", "isCorrect": false },
+    { "label": "C", "body": "Earth", "isCorrect": false },
+    { "label": "D", "body": "Mars", "isCorrect": false }
+  ]
+}
+```
+
+`createdByUserId` is the id the client received from `/api/register` or `/api/login` and stored locally.
+
+**Response:**
+
+- Success (201): the created MCQ object, choices included, each with its generated id.
+- Error (400): any shared validation failure, a missing `createdByUserId`, or a `createdByUserId` that matches no user.
+- Error (500): unexpected server or database error.
+
+The MCQ row and its four choice rows are written atomically. A failure part-way leaves no MCQ behind.
+
+#### GET /api/mcqs/[id]
+
+**Response:**
+
+- Success (200): the MCQ object with its choices.
+- Error (404): no MCQ with that id.
+- Error (500): unexpected server or database error.
+
+#### PUT /api/mcqs/[id]
+
+**Request Body:** `name`, `question`, and `choices` (four entries, same shape as POST; `id` on a choice is ignored).
+
+`createdByUserId` is **not** accepted. Authorship is set once, at creation.
+
+**Response:**
+
+- Success (200): the updated MCQ, with a refreshed `updatedAt`, the original `createdByUserId` and `createdAt`, and choices whose ids are unchanged from before the edit.
+- Error (400): any shared validation failure.
+- Error (404): no MCQ with that id.
+- Error (500): unexpected server or database error.
+
+#### DELETE /api/mcqs/[id]
+
+**Request Body:** none.
+
+**Response:**
+
+- Success (200): `{ "ok": true }`. The MCQ's choices and attempts go with it, by cascade.
+- Error (404): no MCQ with that id.
+- Error (500): unexpected server or database error.
+
+Any signed-in teacher may edit or delete any MCQ. Ownership is recorded, not enforced.
+
+### User Interface Requirements
+
+Use existing shadcn/ui pieces (`button`, `card`, `dialog`, `field`, `input`, `label`, `table`) plus `dropdown-menu`, which must be added with `npx shadcn@latest add @shadcn/dropdown-menu`. Use theme tokens; do not hard-code colors. Mark only the interactive pieces `'use client'`.
+
+#### Signed-in user id (client store)
+
+- `/api/register` and `/api/login` already return the public user object. The forms currently discard it.
+- Add a tiny client module that stores `user.id` on a successful register or login, reads it back, and clears it on logout.
+- This is a convenience store for filling `createdByUserId`, not a session and not a security boundary. Anyone can edit it in devtools.
+- If the id is absent when a teacher tries to create an MCQ, send them to `/login` rather than posting without it.
+
+#### MCQ list (`/mcq`)
+
+Replaces the stub.
+
+- Page header with the title "Questions", a "Create" button on the right, and the existing logout control.
+- "Create" navigates to `/mcq/new`.
+- A `Table` with columns: **Name**, **Question**, **Actions**.
+  - Long question text is truncated in the cell; the full text is visible in Preview.
+  - Actions is a three-dot vertical ellipsis (`MoreVertical` from Lucide) opening a `DropdownMenu`. The trigger has an accessible name so it can be found by role and name in tests and by screen readers.
+  - Menu items: **Edit**, **Preview**, **Delete**.
+- **Edit** navigates to `/mcq/[id]/edit`.
+- **Preview** opens a `Dialog` showing the name, the question, all four choices labelled A–D, and which one is correct. Read-only. It does not record an attempt.
+- **Delete** opens a confirmation `Dialog` naming the MCQ and warning that its choices go with it. Confirming sends `DELETE /api/mcqs/[id]` and then refreshes the list. Cancelling closes the dialog and deletes nothing.
+- Empty state: when there are no MCQs, show explanatory copy and a "Create" call to action instead of an empty table body.
+- Load failures show an error message rather than an empty table pretending the bank is empty.
+
+#### Create MCQ (`/mcq/new`)
+
+- Heading: "Create question".
+- Fields: name (required), question (required, multi-line), four choice bodies labelled A–D (all required), and a single correct-answer selector over A–D (required).
+- The correct-answer selector is what sets `isCorrect` on one choice. The form never lets a teacher mark two.
+- `createdByUserId` is read from the client store and sent with the request. It is not a form field and is never shown.
+- **Save** posts to `POST /api/mcqs`; on 201, navigate to `/mcq`.
+- **Cancel** navigates back to `/mcq` without saving.
+- Validation errors from a 400, and any 500, are shown on the page. Do not navigate on failure.
+- Client-side validation mirrors the shared rules so the common case does not need a round trip.
+
+#### Edit MCQ (`/mcq/[id]/edit`)
+
+- Heading: "Edit question".
+- Same visible fields as create, pre-populated from `GET /api/mcqs/[id]`, with the correct-answer selector set from whichever choice has `isCorrect`.
+- **Save** sends `PUT /api/mcqs/[id]`; on 200, navigate to `/mcq`.
+- **Cancel** navigates to `/mcq` and discards changes.
+- A 404 on load shows a "question not found" message with a link back to `/mcq`.
+
+#### Logout
+
+- Stays available from `/mcq`. It now also clears the stored user id before navigating to `/login`.
+
+---
+
+## Implementation Phases
+
+**Process:** Implement one phase, stop, and wait for review before starting the next. Do not implement later phases in the same pass. Tests are written before the implementation in each phase, per the project's test-driven approach.
+
+### Phase 1: Database schema - COMPLETED (revised twice, 2026-08-31)
+
+**Objective**: Persist MCQs, their choices, and the attempts table the next phase will need.
+
+**Tasks**:
+
+1. Write `migrations/0002_create_mcq_tables.sql` creating `mcqs`, `choices`, and `attempts` with their constraints and indexes.
+2. Cover all three tables with a unit test in the style of `src/lib/users-schema.test.ts`.
+3. Apply locally only (`--local`). Never `--remote`.
+4. Verify constraints and cascades against the local database, not just the SQL text.
+
+**Deliverables**:
+
+- `migrations/0002_create_mcq_tables.sql`
+- `src/lib/mcq-schema.test.ts`
+
+**Test plan** (Vitest; tests written first and confirmed failing before each change):
+
+- [x] `mcqs` has an `id` primary key, required `name` and `question`, and timestamps defaulting to `CURRENT_TIMESTAMP`.
+- [x] `mcqs.created_by_user_id` is a required foreign key to `users (id)` with `ON DELETE RESTRICT`.
+- [x] No `title`, `description`, `choice_a`–`choice_d`, or `correct_choice` column survives anywhere.
+- [x] `choices` has a required `mcq_id` foreign key to `mcqs (id)` with `ON DELETE CASCADE`.
+- [x] `choices.label` is constrained to `A`, `B`, `C`, `D`, and `body` is required.
+- [x] `choices.is_correct` is constrained to 0 or 1 and defaults to 0.
+- [x] `(mcq_id, label)` is unique, and a partial unique index allows at most one correct choice per MCQ.
+- [x] `attempts` has required foreign keys to `mcqs`, `users`, and `choices`, with `RESTRICT` on the user and `CASCADE` on the MCQ and the choice.
+- [x] `attempts.is_correct` is required and constrained to 0 or 1.
+- [x] The migration references `users` only as a foreign key; it does not create or alter that table.
+
+**Result**: `npm run test` passes 43 tests across 11 files; `npm run lint` exits 0. See Troubleshooting for the local re-apply procedure.
+
+Checked against a live local database, not just the SQL text:
+
+| Check | Outcome |
+|---|---|
+| `mcqs`, `choices`, `attempts` all created | Present in `sqlite_master` |
+| Insert an MCQ with four choices and one attempt | 3 statements succeeded |
+| Mark a second choice correct on the same MCQ | Rejected: `UNIQUE constraint failed: choices.mcq_id` |
+| Insert a second choice labelled `A` on the same MCQ | Rejected: `UNIQUE constraint failed: choices.mcq_id, choices.label` |
+| Insert a choice labelled `E` | Rejected: `CHECK constraint failed: label IN ('A', 'B', 'C', 'D')` |
+| Delete the MCQ | Its choices and attempts cascaded to zero; the referenced user row survived |
+
+An earlier revision also confirmed that an unknown `created_by_user_id` is rejected with `FOREIGN KEY constraint failed`, which is what Phase 2's `UnknownAuthorError` will map.
+
+### Phase 2: MCQ service - PLANNED
+
+**Objective**: Centralize all `mcqs` and `choices` SQL behind one server-only module.
+
+**Tasks**:
+
+1. Add `src/lib/services/mcqs.ts` taking a `D1Database` as its first argument, matching the shape of `src/lib/services/users.ts`.
+2. Implement `listMcqs`, `getMcq`, `createMcq`, `updateMcq`, `deleteMcq`, each returning an MCQ with its choices attached.
+3. Add `McqNotFoundError` for missing ids and `UnknownAuthorError` for a `createdByUserId` with no matching user.
+4. Write the MCQ row and its four choice rows atomically with `db.batch()`.
+5. On update, modify existing choice rows in place matched on `(mcq_id, label)`. Never delete and re-insert; that would destroy attempt history.
+6. Map snake_case rows to camelCase objects, choices ordered by label.
+7. Use prepared statements with numbered placeholders (`?1`, `?2`). Read from `all().results`, not `first()`.
+
+**Deliverables**:
+
+- `src/lib/services/mcqs.ts`
+- `src/lib/services/mcqs.test.ts` with a mocked D1 binding
+
+**Test plan** (Vitest; write tests first, then the service):
+
+- [ ] `listMcqs` returns every MCQ mapped to camelCase, newest first, each with its four choices ordered by label, and `[]` for an empty table.
+- [ ] `getMcq` returns the MCQ with choices, and `null` when the id does not exist.
+- [ ] `createMcq` writes the MCQ row and four choice rows in a single `batch()` call.
+- [ ] `createMcq` throws `UnknownAuthorError` when the foreign key rejects the author id, and writes no MCQ row.
+- [ ] `updateMcq` updates choice rows in place and issues no `DELETE` against `choices`.
+- [ ] `updateMcq` refreshes `updated_at` and leaves `created_by_user_id` and `created_at` unchanged.
+- [ ] `updateMcq` throws `McqNotFoundError` for an unknown id.
+- [ ] `deleteMcq` removes the MCQ and throws `McqNotFoundError` for an unknown id.
+- [ ] All statements use numbered placeholders. D1 is mocked; no real database is touched.
+
+### Phase 3: HTTP endpoints - PLANNED
+
+**Objective**: Expose the MCQ service over HTTP.
+
+**Tasks**:
+
+1. `src/app/api/mcqs/route.ts` — `GET` list, `POST` create.
+2. `src/app/api/mcqs/[id]/route.ts` — `GET`, `PUT`, `DELETE`.
+3. Add one shared validator for the MCQ payload, including the choices array, so create and update cannot drift apart. `createdByUserId` is validated on create only.
+4. Map `McqNotFoundError` to 404, `UnknownAuthorError` to 400, and unexpected errors to 500. Handlers must not run SQL.
+
+**Deliverables**:
+
+- Two route handler files
+- Colocated tests mocking `@/lib/services/mcqs` and `@/lib/db`
+
+**Test plan** (Vitest; write tests first, mock the service, then the handlers):
+
+- [ ] `GET /api/mcqs` returns 200 with the service's list, and `{ "mcqs": [] }` when empty.
+- [ ] `POST /api/mcqs` returns 201 with the created MCQ and its choices, and calls the service once.
+- [ ] `POST /api/mcqs` returns 400 for a missing name or question.
+- [ ] `POST /api/mcqs` returns 400 for three choices, five choices, a duplicate label, or a blank choice body.
+- [ ] `POST /api/mcqs` returns 400 when no choice is correct, and when two are.
+- [ ] `POST /api/mcqs` returns 400 when `createdByUserId` is missing or unknown.
+- [ ] `GET /api/mcqs/[id]` returns 200 with choices, and 404 for an unknown id.
+- [ ] `PUT /api/mcqs/[id]` returns 200, 400 for invalid bodies, 404 for an unknown id.
+- [ ] `PUT /api/mcqs/[id]` ignores a `createdByUserId` in the body and does not pass it to the service.
+- [ ] `DELETE /api/mcqs/[id]` returns 200 `{ "ok": true }`, and 404 for an unknown id.
+- [ ] Unexpected service errors return 500 and do not leak the error message.
+
+### Phase 4: MCQ list UI - PLANNED
+
+**Objective**: Replace the stub `/mcq` with the table, the actions menu, preview, and delete.
+
+**Tasks**:
+
+1. Add the dropdown menu component: `npx shadcn@latest add @shadcn/dropdown-menu`.
+2. Build the MCQ table component with Name, Question, and Actions columns.
+3. Build the ellipsis dropdown with Edit, Preview, and Delete.
+4. Build the preview dialog and the delete confirmation dialog.
+5. Add the "Create" button above the table and the empty state.
+6. Rewrite `src/app/mcq/page.tsx` around the table; keep logout available. Retire `mcq-stub.tsx` and its assertions.
+
+**Deliverables**:
+
+- `src/components/ui/dropdown-menu.tsx` (generated)
+- `src/components/mcq/mcq-table.tsx`, `mcq-row-actions.tsx`, `mcq-preview-dialog.tsx`, `delete-mcq-dialog.tsx`
+- Colocated component tests
+
+**Test plan** (Vitest + Testing Library; write tests first):
+
+- [ ] The table renders a row per MCQ with its name and question text.
+- [ ] The empty state appears when there are no MCQs, and the table does not.
+- [ ] A failed load shows an error message rather than the empty state.
+- [ ] The actions trigger is reachable by role and accessible name, and opens a menu with Edit, Preview, and Delete.
+- [ ] Preview shows the name, the full question, all four choices with their labels, and marks the correct one.
+- [ ] Delete asks for confirmation first; cancelling issues no request.
+- [ ] Confirming delete sends `DELETE /api/mcqs/[id]` and the row disappears from the list.
+- [ ] Edit navigates to `/mcq/[id]/edit`; Create navigates to `/mcq/new`.
+
+### Phase 5: Create and edit page - PLANNED
+
+**Objective**: A teacher can write a new MCQ and change an existing one.
+
+**Tasks**:
+
+1. Add the client user-id store and write to it from the register and login forms; clear it from the logout control.
+2. Build a shared MCQ form component used by both routes, mapping four labelled inputs plus one correct-answer selector to the `choices` array.
+3. `src/app/mcq/new/page.tsx` — empty form, POST on save with `createdByUserId` from the store.
+4. `src/app/mcq/[id]/edit/page.tsx` — form pre-populated from the API, PUT on save.
+5. Wire Cancel to return to `/mcq` without saving.
+6. Surface server validation errors on the form; do not navigate on failure.
+
+**Deliverables**:
+
+- `src/lib/current-user.ts` and its test
+- `src/components/mcq/mcq-form.tsx`
+- `src/app/mcq/new/page.tsx`, `src/app/mcq/[id]/edit/page.tsx`
+- Colocated form tests
+
+**Test plan** (Vitest + Testing Library; write tests first):
+
+- [ ] The store round-trips a user id, returns null when nothing is stored, and clears on demand.
+- [ ] A successful register and a successful login each write the returned user id to the store.
+- [ ] Logout clears the stored user id before navigating to `/login`.
+- [ ] The create form renders name, question, four labelled choice fields, and a correct-answer selector, and no author field.
+- [ ] Saving a valid new MCQ POSTs a four-entry `choices` array with exactly one `isCorrect`, plus `createdByUserId` from the store, and navigates to `/mcq`.
+- [ ] With no stored user id, the create page sends no request and redirects to `/login`.
+- [ ] Submitting with an empty name, an empty question, an empty choice, or no correct answer selected shows an error and sends no request.
+- [ ] A 400 or 500 response keeps the teacher on the page with an error shown.
+- [ ] The edit form pre-populates every field, with the correct-answer selector matching the stored correct choice.
+- [ ] Saving an edit sends `PUT /api/mcqs/[id]` without `createdByUserId`, and navigates to `/mcq` on 200.
+- [ ] Cancel navigates to `/mcq` and sends no request.
+- [ ] A 404 while loading the edit page shows a not-found message with a link back to `/mcq`.
+
+### Phase 6: Verify - PLANNED
+
+**Objective**: Prove the phase works before calling it done.
+
+**Tasks**:
+
+1. `npm run test`
+2. `npm run lint`
+3. `npm run build`
+4. Exercise login → `/mcq` → create → edit → preview → delete in the browser, and with `npm run preview` where D1 behavior matters.
+
+**Deliverables**:
+
+- Reported command results, not inspection-only claims
+
+**Test plan** (commands + browser, not new Vitest cases):
+
+- [ ] `npm run test` passes with the new suites included.
+- [ ] `npm run lint` exits 0.
+- [ ] `npm run build` succeeds and lists `/mcq`, `/mcq/new`, `/mcq/[id]/edit`, and the two API routes.
+- [ ] Full round trip against a local D1: register or log in, create an MCQ, see it in the table, edit it, preview it, delete it.
+- [ ] A created MCQ has exactly four `choices` rows and one with `is_correct = 1`.
+- [ ] Editing an MCQ leaves its choice ids unchanged.
+- [ ] Deleting an MCQ leaves no orphaned `choices` rows.
+
+---
+
+## Technical Implementation Details
+
+### Key Files
+
+- `migrations/0002_create_mcq_tables.sql` — `mcqs`, `choices`, and `attempts`. **Exists (Phase 1).**
+- `src/lib/mcq-schema.test.ts` — migration assertions for all three tables. **Exists (Phase 1).**
+- `src/lib/services/mcqs.ts` — all `mcqs` and `choices` SQL.
+- `src/lib/services/mcqs.test.ts` — mocked D1 coverage.
+- `src/lib/current-user.ts` — client-side store for the signed-in user id.
+- `src/app/api/mcqs/route.ts` — list and create.
+- `src/app/api/mcqs/[id]/route.ts` — read, update, delete.
+- `src/components/mcq/mcq-table.tsx` — the table.
+- `src/components/mcq/mcq-row-actions.tsx` — ellipsis dropdown.
+- `src/components/mcq/mcq-preview-dialog.tsx` — read-only preview.
+- `src/components/mcq/delete-mcq-dialog.tsx` — delete confirmation.
+- `src/components/mcq/mcq-form.tsx` — shared create/edit form.
+- `src/app/mcq/page.tsx` — list page (replaces the stub).
+- `src/app/mcq/new/page.tsx` — create page.
+- `src/app/mcq/[id]/edit/page.tsx` — edit page.
+
+Existing files reused: `src/lib/db.ts` (`getDb`), `src/lib/http.ts` (validators and `jsonError`), `src/components/auth/logout-button.tsx`.
+
+Existing files modified in Phase 5: `src/components/auth/register-form.tsx` and `src/components/auth/login-form.tsx` (write the returned user id to the store), `src/components/auth/logout-button.tsx` (clear it).
+
+### Implementation Patterns
+
+```typescript
+// Create: MCQ row and its four choices go in one atomic batch.
+await db.batch([
+  db.prepare(
+    `INSERT INTO mcqs (id, name, question, created_by_user_id)
+     VALUES (?1, ?2, ?3, ?4)`,
+  ).bind(mcqId, name, question, createdByUserId),
+  ...choices.map((choice) =>
+    db.prepare(
+      `INSERT INTO choices (id, mcq_id, label, body, is_correct)
+       VALUES (?1, ?2, ?3, ?4, ?5)`,
+    ).bind(generateId(), mcqId, choice.label, choice.body, choice.isCorrect ? 1 : 0),
+  ),
+]);
+```
+
+```typescript
+// Update: modify choices in place, matched on label. Never DELETE + INSERT,
+// or every attempt referencing those choice rows cascades away.
+db.prepare(
+  `UPDATE choices SET body = ?1, is_correct = ?2 WHERE mcq_id = ?3 AND label = ?4`,
+).bind(choice.body, choice.isCorrect ? 1 : 0, mcqId, choice.label);
+```
+
+```typescript
+// Read: one query per table, joined in memory, rather than a row-per-choice join
+// that has to be de-duplicated.
+const result = await db
+  .prepare(
+    `SELECT id, mcq_id, label, body, is_correct
+     FROM choices WHERE mcq_id IN (…) ORDER BY mcq_id, label`,
+  )
+  .all();
+```
+
+```typescript
+// Handler: validate, delegate, map errors. No SQL here.
+try {
+  const db = await getDb();
+  const mcq = await updateMcq(db, id, input);
+  return NextResponse.json(mcq);
+} catch (error) {
+  if (error instanceof McqNotFoundError) {
+    return jsonError(404, "Question not found");
+  }
+  return jsonError(500, "Unable to update question");
+}
+```
+
+### Important Notes
+
+- Never import `src/lib/services/mcqs.ts` or `src/lib/db.ts` into a `'use client'` file. `src/lib/current-user.ts` is the opposite: browser-only, and must not be imported by server code.
+- `npm run dev` runs on Node; D1 behavior needs `npm run preview`.
+- Do not apply migrations with `--remote`. Do not deploy.
+- `is_correct` is an integer, not a boolean. Convert at the service boundary so the rest of the code sees `isCorrect: boolean`.
+- Updating an MCQ must update choice rows in place. Deleting and re-inserting them destroys attempt history through the cascade.
+- `created_by_user_id` and `created_at` are write-once. Only the create path sets them.
+- Nothing writes to `attempts` in this phase. If you find yourself inserting into it, you are building a later phase.
+- Known limitation: because there are no sessions, the MCQ routes are unauthenticated and `created_by_user_id` is whatever the client claims. Any visitor who reaches `/mcq` can create, edit, and delete. This is inherited from the previous phase and is not fixed here.
+
+---
+
+## Acceptance Criteria
+
+- [ ] `/mcq` lists every saved MCQ in a shadcn `Table` with name, question, and actions.
+- [ ] An empty bank shows an empty state with a call to action, not a bare table.
+- [ ] The actions column is a three-dot vertical menu offering Edit, Preview, and Delete.
+- [ ] Preview shows the name, the question, all four labelled choices, and which one is correct.
+- [ ] Delete asks for confirmation; cancelling leaves the MCQ in place.
+- [ ] Confirming delete removes the MCQ and its choices from D1 and from the table.
+- [ ] "Create" above the table opens `/mcq/new`.
+- [ ] Saving a valid new MCQ stores one `mcqs` row and exactly four `choices` rows, and returns the teacher to `/mcq`, where it appears.
+- [ ] Exactly one stored choice per MCQ has `is_correct = 1`.
+- [ ] A created MCQ records the signed-in teacher's id in `created_by_user_id`.
+- [ ] Edit opens the MCQ pre-populated; saving updates the row, refreshes `updated_at`, and leaves `created_by_user_id`, `created_at`, and the choice ids untouched.
+- [ ] Cancel on create or edit returns to `/mcq` and changes nothing.
+- [ ] An MCQ cannot be saved without a name, a question, four non-blank choices, and exactly one correct answer.
+- [ ] A `createdByUserId` that matches no user is rejected rather than stored.
+- [ ] All MCQ and choice SQL lives in the MCQ service; route handlers contain none.
+- [ ] The `attempts` table exists with its foreign keys, and no code writes to it.
+- [ ] Register, login, and logout still work unchanged, and now maintain the stored user id.
+- [ ] `npm run test`, `npm run lint`, and `npm run build` succeed.
+
+---
+
+## Success Metrics
+
+| Metric | Target | How Measured |
+|--------|--------|--------------|
+| Create round trip | MCQ saved and visible in the table | POST 201 followed by the row appearing on `/mcq` |
+| Choice integrity | Exactly 4 choices, exactly 1 correct, per MCQ | Local D1 `GROUP BY mcq_id` counts |
+| Edit round trip | Changes persist across a reload | PUT 200, then reload `/mcq` and confirm the new name |
+| Attempt history preserved | Choice ids survive an edit | Compare choice ids before and after a PUT |
+| Delete round trip | MCQ, choices, and attempts all gone | DELETE 200, then local D1 queries return no rows |
+| Authorship recorded | Every MCQ has a valid `created_by_user_id` | Local D1 query joining `mcqs` to `users` returns no orphans |
+| Accidental deletion | Zero deletes without confirmation | Confirmation dialog required before the request fires |
+
+This phase is a CRUD foundation, not a growth experiment. These checks are enough to know the question bank works before answering and quiz building start.
+
+---
+
+## Dependencies
+
+### External Dependencies
+
+- Cloudflare D1 (`DB`) — persistence for all three tables
+- Next.js App Router route handlers — the HTTP API
+- `localStorage` — client-side store for the signed-in user id
+
+### Internal Dependencies
+
+- `getDb()` in `src/lib/db.ts` — server access to `env.DB`
+- `src/lib/http.ts` — validation helpers and `jsonError`
+- MCQ service in `src/lib/services/mcqs.ts` — all MCQ and choice SQL
+- `users` table from `migrations/0001_create_users.sql` — target of the `created_by_user_id` and `attempts.user_id` foreign keys
+- `/api/register` and `/api/login` — source of the user id the client stores
+- shadcn/ui `table`, `button`, `dialog`, `field`, `input`, `label` — already installed
+- shadcn/ui `dropdown-menu` — **must be generated** with `npx shadcn@latest add @shadcn/dropdown-menu` in Phase 4. It is a source file built on `@base-ui/react`, which is already a dependency; no new npm package.
+- Lucide `MoreVertical` — ellipsis icon, from the installed `lucide-react`
+
+No new npm dependencies are proposed. Zod is still not installed; validation stays hand-written in `src/lib/http.ts`.
+
+---
+
+## Risks and Mitigation
+
+### Technical Risks
+
+- **Risk**: Editing an MCQ by deleting and re-inserting its choices would cascade away every attempt that referenced those rows. The schema cannot prevent this; it looks like a perfectly ordinary implementation.
+- **Mitigation**: Update choice rows in place, matched on `(mcq_id, label)`. Phase 2 has an explicit test asserting that `updateMcq` issues no `DELETE` against `choices`, and Important Notes calls it out.
+
+- **Risk**: An MCQ row could be written without its choices if a failure lands between the two inserts, leaving a question with no answers.
+- **Mitigation**: Write both in a single `db.batch()`, which D1 executes atomically.
+
+- **Risk**: "Exactly one correct choice" cannot be expressed as a SQLite constraint. The partial unique index only enforces *at most* one.
+- **Mitigation**: Validation enforces the other half on every create and update. The index still catches the more damaging case of two correct answers reaching the database.
+
+- **Risk**: `created_by_user_id` is supplied by the client and cannot be verified, because the previous phase shipped no sessions. A teacher can attribute an MCQ to anyone, and the API is unauthenticated besides.
+- **Mitigation**: Accept for this teaching sprint and record it plainly here and in Important Notes. The foreign key at least guarantees the id belongs to a real user. Do not build features that treat authorship as trustworthy.
+
+- **Risk**: `ON DELETE RESTRICT` on `mcqs.created_by_user_id` and `attempts.user_id` changes the behavior of `deleteUser` from the previous phase — deleting a teacher who authored MCQs now fails at the database.
+- **Mitigation**: Intentional; a shared bank should not lose questions when an account goes away. The user service surfaces the constraint error rather than swallowing it. Reassigning or anonymizing authorship is a follow-up decision, not a silent cascade.
+
+- **Risk**: The `attempts` table is built a phase before anything uses it, so its shape is a guess that may not survive contact with the answering feature.
+- **Mitigation**: Keep it minimal — who, which MCQ, which choice, right or wrong, when. Anything richer (timing, partial credit, sessions) waits until the feature that needs it. It has no dependants yet, so changing it later is cheap.
+
+- **Risk**: The user id is stored in `localStorage`, so clearing site data or opening a different browser leaves a teacher unable to create MCQs even though the UI looks signed in.
+- **Mitigation**: Treat a missing id as "not signed in" and redirect to `/login` instead of posting an incomplete payload.
+
+- **Risk**: The dropdown menu is a Base UI portal component, and portalled menus are a common source of flaky Testing Library queries.
+- **Mitigation**: Give the trigger an accessible name, query menu items by role after opening, and use `userEvent` rather than `fireEvent`.
+
+- **Risk**: Vitest cannot reach real D1, so a service that passes tests may still fail against Wrangler — foreign keys, cascades, and `batch()` atomicity are all invisible to a mocked binding.
+- **Mitigation**: Mock D1 in unit tests per the testing skill, and verify constraints and cascades directly against the local database, as Phase 1 did.
+
+- **Risk**: The list page fetches after mount, so an error can look identical to an empty bank.
+- **Mitigation**: Track loading, error, and empty as three distinct states, and assert on all three.
+
+### User Experience Risks
+
+- **Risk**: Delete is irreversible with no undo, and now silently takes choices and attempts with it.
+- **Mitigation**: Require confirmation naming the MCQ and stating that its choices go too. Soft delete is explicitly out of scope.
+
+- **Risk**: Cancel silently discards a half-written question.
+- **Mitigation**: Accept for this phase; Cancel is an explicit action. An "unsaved changes" prompt is a later refinement.
+
+- **Risk**: `name` and `question` are easy to confuse, and a teacher may retype the question into both.
+- **Mitigation**: Label them clearly and give the name field helper text describing it as a short label for the bank.
+
+- **Risk**: Long question text breaks the table layout.
+- **Mitigation**: The shadcn table wrapper scrolls horizontally. Constrain column widths and truncate the question cell, with the full text available in Preview.
+
+---
+
+## Troubleshooting Guide
+
+### Re-applying an edited migration locally
+
+**Problem**: Migration `0002` was edited after it had already been applied, so `wrangler d1 migrations apply` reports nothing to do and the local tables keep the old shape.
+**Cause**: Wrangler records applied migrations by filename in the `d1_migrations` table and does not re-run one it has already seen. Renaming the file does not help on its own, because the old filename is still recorded.
+**Solution**: Locally only, drop the tables and delete the bookkeeping rows, then re-apply. Drop in dependency order, children first:
+
+```bash
+npx wrangler d1 execute quizmakerapp-db --local --command "DROP TABLE IF EXISTS attempts"
+npx wrangler d1 execute quizmakerapp-db --local --command "DROP TABLE IF EXISTS choices"
+npx wrangler d1 execute quizmakerapp-db --local --command "DROP TABLE IF EXISTS mcqs"
+npx wrangler d1 execute quizmakerapp-db --local --command "DELETE FROM d1_migrations WHERE name LIKE '0002%'"
+npx wrangler d1 migrations apply quizmakerapp-db --local
+```
+
+This is safe only because the migration has never been applied remotely. Once a migration has shipped, change the schema with a new numbered migration instead.
+**Code Reference**: `migrations/0002_create_mcq_tables.sql`
+
+---
+
+## Notes for AI Agents
+
+When working with this PRD:
+
+1. Start by reading Overview and Hypothesis for intent.
+2. Read "Revisions to this PRD" before the schema. There is no `questions` table, no `title`, no `description`, no `choice_a`–`choice_d`, and no `correct_choice`. The tables are `mcqs`, `choices`, and `attempts`.
+3. Honor Scope (In / Out / Cut). Do not build attempt taking, quizzes, search, pagination, extra question types, or ownership enforcement.
+4. Treat this file as the source of truth for the current sprint, as stated in `AGENTS.md`.
+5. Work test-first: write the phase's failing tests, then the implementation.
+6. Update phase status markers as work progresses. Stop after the current phase and wait for the human before starting the next.
+7. Add real paths and patterns under Technical Implementation Details as code is written.
+8. Mark acceptance criteria when the behavior works, not when files merely exist.
+9. Add troubleshooting entries when bugs are found and fixed.
+10. Cite code as `filepath:line-number`.
+11. Ask before adding dependencies. Do not deploy. Do not apply D1 migrations remotely.
+12. All MCQ and choice SQL goes through the MCQ service. Route handlers must not embed SQL.
+13. An MCQ is always read and written together with its choices, atomically.
+14. Never delete and re-insert choice rows on an edit. Update them in place.
+15. `created_by_user_id` is write-once and client-supplied. Never trust it for authorization.
+16. Do not write to `attempts` in this phase.
+17. Do not regress register, login, or logout from the previous phase.
+
+---
+
+## Current Status
+
+**Last Updated**: 2026-08-31
+**Current Phase**: Phase 1 - Database schema (revised to three tables)
+**Status**: COMPLETED — awaiting review before Phase 2
+**Next Steps**: On approval, start Phase 2: write `src/lib/services/mcqs.test.ts` against a mocked D1, then implement `src/lib/services/mcqs.ts`.
