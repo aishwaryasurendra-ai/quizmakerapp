@@ -13,11 +13,13 @@ vi.mock("@/lib/password-hash", () => ({
 	hashPassword,
 }));
 
+import { getCurrentUserId } from "@/lib/current-user";
 import { LoginForm } from "@/components/auth/login-form";
 
 describe("LoginForm", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		window.localStorage.clear();
 	});
 
 	it("hashes the password, POSTs to /api/login, and navigates to /mcq on 200", async () => {
@@ -45,6 +47,7 @@ describe("LoginForm", () => {
 			}),
 		);
 		expect(push).toHaveBeenCalledWith("/mcq");
+		expect(getCurrentUserId()).toBe("user-1");
 	});
 
 	it("shows a generic error on 401 and does not navigate", async () => {

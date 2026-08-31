@@ -30,10 +30,11 @@ We believe that giving teachers a table of MCQs with create, edit, preview, and 
 - A combined create/edit page with Save and Cancel.
 - An empty state when no MCQs exist yet.
 - A small client-side store for the signed-in user id, written at register/login and cleared at logout, so `created_by_user_id` can be sent when an MCQ is created.
+- A quiz-attempt flow so a signed-in user who did **not** author an MCQ can preview it, pick an answer, get immediate feedback on a wrong choice, and submit a correct one into the existing `attempts` table. Specified as Phase 7; not part of Phases 1–6.
 
 ### Out of Scope
 
-- **Answering questions.** The `attempts` table is created by this phase's migration, but nothing writes to it. No attempt API, no attempt UI, no scoring, no results view. That is a later phase.
+- **A results or history view.** Attempts are recorded; there is no page that lists a user's past attempts or a score.
 - Quizzes: grouping MCQs into a quiz, ordering, or assigning them.
 - Question types other than multiple choice (true/false, short answer, matching).
 - Enforcing ownership: filtering to "my questions", or blocking edits and deletes by a different teacher. The author is recorded, not enforced.
@@ -56,7 +57,8 @@ We believe that giving teachers a table of MCQs with create, edit, preview, and 
 
 - **2026-08-31 (first revision) — record shape.** The original draft had `title` plus an optional `description`. `title` became `name` (a short label) and `description` became `question` (the text a student reads), and `created_by_user_id` was added. `question` is `NOT NULL`, where `description` had been nullable, because an MCQ with no question body is not a valid record.
 - **2026-08-31 (second revision) — three tables.** The single `questions` table became three: `mcqs`, `choices`, and `attempts`. Choices moved out of the MCQ row into their own table, one row per choice, and the correct answer moved with them as `choices.is_correct`. The `questions` table, its `choice_a`–`choice_d` columns, and its `correct_choice` column no longer exist. The table was also renamed from `questions` to `mcqs`.
-- **`attempts` is schema-only this phase.** The table exists so the shape is settled and the foreign keys are in place, but no code reads or writes it yet. See Out of Scope.
+- **`attempts` is schema-only through Phase 6.** The table exists so the shape is settled and the foreign keys are in place. Phase 7 is the first code that writes to it. See "Quiz Attempt Workflow".
+- **2026-08-31 (third revision) — quiz attempts.** Preview is no longer read-only for every visitor. The author still sees the existing read-only preview that marks the correct choice. Any other signed-in user opening Preview enters an attempt: they pick a choice, see `Incorrect answer` if it is wrong, and may Submit only once the selected choice is correct. Cancel writes nothing. Submit writes one `attempts` row. No results view.
 - Migration `0002` was edited in place across both revisions rather than superseded, because it was one sprint old, applied only to the local database, and never deployed.
 
 ---
@@ -132,7 +134,7 @@ CREATE INDEX idx_attempts_user_id ON attempts (user_id);
 - `is_correct` is stored on the attempt rather than derived by joining to `choices`. A teacher can later fix which choice is correct, and that must not silently rewrite history. The attempt records what was true when it was made.
 - No unique constraint on `(user_id, mcq_id)`: a user may attempt the same MCQ many times, and the history is the point.
 - `user_id` uses `ON DELETE RESTRICT` for the same reason as `mcqs`; `mcq_id` and `choice_id` cascade, so deleting an MCQ removes its attempts along with its choices.
-- **Nothing writes to this table in this phase.** It is created now so the shape and the foreign keys are settled before the answering phase starts.
+- Nothing writes to this table in Phases 1–6. Phase 7 is the first writer. The shape and foreign keys are already settled; Phase 7 does not need a new migration.
 
 #### Choice identity and attempt history
 
@@ -269,7 +271,9 @@ Replaces the stub.
   - Actions is a three-dot vertical ellipsis (`MoreVertical` from Lucide) opening a `DropdownMenu`. The trigger has an accessible name so it can be found by role and name in tests and by screen readers.
   - Menu items: **Edit**, **Preview**, **Delete**.
 - **Edit** navigates to `/mcq/[id]/edit`.
-- **Preview** opens a `Dialog` showing the name, the question, all four choices labelled A–D, and which one is correct. Read-only. It does not record an attempt.
+- **Preview** opens a `Dialog`. Behaviour depends on who is signed in:
+  - **Author** (stored user id equals `createdByUserId`): the current read-only preview. Name, full question, four labelled choices, and a Correct badge on the right answer. No Submit. Does not write `attempts`.
+  - **Anyone else**: the attempt flow in "Quiz Attempt Workflow". Choices are selectable, the Correct badge is hidden, Submit and Cancel are shown. A wrong pick shows `Incorrect answer`. Submit is enabled only when the pick is correct.
 - **Delete** opens a confirmation `Dialog` naming the MCQ and warning that its choices go with it. Confirming sends `DELETE /api/mcqs/[id]` and then refreshes the list. Cancelling closes the dialog and deletes nothing.
 - Empty state: when there are no MCQs, show explanatory copy and a "Create" call to action instead of an empty table body.
 - Load failures show an error message rather than an empty table pretending the bank is empty.
@@ -296,6 +300,99 @@ Replaces the stub.
 #### Logout
 
 - Stays available from `/mcq`. It now also clears the stored user id before navigating to `/login`.
+
+### Quiz Attempt Workflow
+
+This is the increment that first writes to `attempts`. It does not change the three-table schema. Implement it as Phase 7, after Phase 6 has verified CRUD. Do not start it in the same pass as a CRUD phase.
+
+**Hypothesis for this increment:** We believe that letting a signed-in user attempt someone else's MCQ from Preview, with immediate feedback on a wrong pick and a Submit that only records a correct choice, will turn the shared bank into something a second teacher can actually practise against.
+
+#### User journey
+
+**01 — Login and access the bank**
+
+1. Authenticate with existing login credentials (`POST /api/login`). The returned `user.id` is stored by `src/lib/current-user.ts`.
+2. Navigate to `/mcq`. The table lists every MCQ, including ones created by other users. Ownership is still recorded, not used to hide rows.
+3. Choose a question to attempt. The row's actions trigger is named `Actions for {name}`.
+
+**02 — Preview the question**
+
+1. Open the three-dot actions menu.
+2. Choose **Preview**.
+3. The dialog shows the name, the full question, and the four labelled choice bodies.
+4. If the signed-in user is the author, this is the read-only preview from Phase 4 (Correct badge visible, no Submit).
+5. If the signed-in user is not the author, this is an attempt: choices are clickable, the Correct badge is not shown, and Submit / Cancel are visible.
+6. If no user id is stored, send the user to `/login` rather than opening an attempt. Do not POST.
+
+**03 — Select or change the answer**
+
+1. The user clicks a choice. Only one choice can be selected at a time.
+2. If that choice is not the correct one, show an error with the exact text `Incorrect answer` (use `role="alert"`). Submit stays disabled. No request is sent. Changing to another wrong choice keeps the same message.
+3. If that choice is the correct one, clear the error and enable Submit.
+4. The user may change their selection as many times as they want before Submit or Cancel. Immediate feedback is client-side only; it does not write `attempts`.
+
+**04 — Submit or Cancel**
+
+1. **Submit** is enabled only when the selected choice is the correct one. It sends `POST /api/mcqs/[id]/attempts` with the selected `choiceId` and the stored `userId`. On 201, close the dialog. The list does not need to change.
+2. **Cancel** (and the dialog close control) closes the dialog and writes nothing.
+3. The server re-checks that the choice belongs to the MCQ and that it is the correct choice. It snapshots `is_correct` onto the new `attempts` row. It must not trust a client-sent `isCorrect`.
+
+This flow ensures:
+
+- A user can preview questions created by others.
+- They can select and change answers, with immediate feedback when wrong.
+- Submit and Cancel are the only ways to leave an attempt, and only Submit persists.
+
+#### API
+
+`POST /api/mcqs/[id]/attempts`
+
+Request body:
+
+```json
+{
+  "choiceId": "…",
+  "userId": "…"
+}
+```
+
+`userId` is the id from the client store, same trust model as `createdByUserId`.
+
+Response:
+
+- Success (201): `{ "id", "mcqId", "userId", "choiceId", "isCorrect", "createdAt" }`.
+- Error (400): missing `userId` or `choiceId`; `userId` matches no user; `choiceId` does not belong to this MCQ; the selected choice is not the correct one (`"Incorrect answer"`).
+- Error (404): no MCQ with that id.
+- Error (500): unexpected server or database error.
+
+There is no GET-attempts endpoint in this increment. Repeat attempts are allowed; there is still no unique constraint on `(user_id, mcq_id)`.
+
+#### Service
+
+Add `src/lib/services/attempts.ts`, taking `D1Database` as its first argument, matching `mcqs.ts`. It owns all `attempts` SQL. Route handlers must not run SQL.
+
+- `createAttempt(db, { mcqId, userId, choiceId })`
+- `UnknownUserError` when the user foreign key rejects the id.
+- `McqNotFoundError` when the MCQ id does not exist (reuse the existing class, or return null from a lookup and let the handler map 404).
+- `IncorrectAnswerError` when the choice exists on the MCQ but `is_correct = 0`.
+- `ChoiceNotOnMcqError` when `choiceId` exists but its `mcq_id` is not this MCQ, or the choice is missing.
+- Write the row with `is_correct` copied from the choice at insert time. Numbered placeholders. One insert, then reload the row.
+
+#### UI
+
+Extend the existing Preview dialog rather than adding a second menu item. Keep `'use client'` on the interactive pieces only.
+
+- Author: current `McqPreviewDialog` behaviour.
+- Non-author: selectable choices (radio group or clickable list), no Correct badge, `Incorrect answer` on a wrong pick, **Submit** and **Cancel**.
+- Compare the stored user id to `mcq.createdByUserId` on the client. That is the same convenience store, not a security boundary.
+- The list API still returns `isCorrect` on each choice. The attempt UI must not display it. A visitor can still read it in the network panel; do not add a second "answers stripped" endpoint in this increment.
+
+#### What this increment does not do
+
+- A scores page, attempt history, or "you have already answered this".
+- Blocking the author from attempting their own question in a later revision; today they get the read-only preview instead.
+- Revealing the correct label in copy after a wrong pick. The only feedback is `Incorrect answer`.
+- Recording a row for a wrong pick or for Cancel.
 
 ---
 
@@ -472,7 +569,7 @@ Create is a link to `/mcq/new`. Edit uses the router to `/mcq/[id]/edit`. Those 
 
 The actions trigger's accessible name is `Actions for {name}` so a screen reader can tell which row it belongs to. Preview is read-only and does not write an attempt.
 
-### Phase 5: Create and edit page - PLANNED
+### Phase 5: Create and edit page - COMPLETED
 
 **Objective**: A teacher can write a new MCQ and change an existing one.
 
@@ -494,20 +591,28 @@ The actions trigger's accessible name is `Actions for {name}` so a screen reader
 
 **Test plan** (Vitest + Testing Library; write tests first):
 
-- [ ] The store round-trips a user id, returns null when nothing is stored, and clears on demand.
-- [ ] A successful register and a successful login each write the returned user id to the store.
-- [ ] Logout clears the stored user id before navigating to `/login`.
-- [ ] The create form renders name, question, four labelled choice fields, and a correct-answer selector, and no author field.
-- [ ] Saving a valid new MCQ POSTs a four-entry `choices` array with exactly one `isCorrect`, plus `createdByUserId` from the store, and navigates to `/mcq`.
-- [ ] With no stored user id, the create page sends no request and redirects to `/login`.
-- [ ] Submitting with an empty name, an empty question, an empty choice, or no correct answer selected shows an error and sends no request.
-- [ ] A 400 or 500 response keeps the teacher on the page with an error shown.
-- [ ] The edit form pre-populates every field, with the correct-answer selector matching the stored correct choice.
-- [ ] Saving an edit sends `PUT /api/mcqs/[id]` without `createdByUserId`, and navigates to `/mcq` on 200.
-- [ ] Cancel navigates to `/mcq` and sends no request.
-- [ ] A 404 while loading the edit page shows a not-found message with a link back to `/mcq`.
+- [x] The store round-trips a user id, returns null when nothing is stored, and clears on demand.
+- [x] A successful register and a successful login each write the returned user id to the store.
+- [x] Logout clears the stored user id before navigating to `/login`.
+- [x] The create form renders name, question, four labelled choice fields, and a correct-answer selector, and no author field.
+- [x] Saving a valid new MCQ POSTs a four-entry `choices` array with exactly one `isCorrect`, plus `createdByUserId` from the store, and navigates to `/mcq`.
+- [x] With no stored user id, the create page sends no request and redirects to `/login`.
+- [x] Submitting with an empty name, an empty question, an empty choice, or no correct answer selected shows an error and sends no request.
+- [x] A 400 or 500 response keeps the teacher on the page with an error shown.
+- [x] The edit form pre-populates every field, with the correct-answer selector matching the stored correct choice.
+- [x] Saving an edit sends `PUT /api/mcqs/[id]` without `createdByUserId`, and navigates to `/mcq` on 200.
+- [x] Cancel navigates to `/mcq` and sends no request.
+- [x] A 404 while loading the edit page shows a not-found message with a link back to `/mcq`.
 
-### Phase 6: Verify - PLANNED
+**Verification**
+
+`npm run test` passes with 87 tests across 17 files. `npm run lint` and `npm run build` both pass. The production build lists `/mcq/new` and `/mcq/[id]/edit`.
+
+`src/lib/current-user.ts` is a `localStorage` convenience store, not a session. Register and login write `user.id` on success. Logout clears it before navigating to `/login`. Opening `/mcq/new` without a stored id sends the teacher to `/login` and does not POST.
+
+Create and edit share `McqForm`. The correct-answer radios are the only way `isCorrect` is set, so the form cannot mark two. Client validation runs before fetch. Cancel is a link to `/mcq`. A 404 on edit load shows a not-found message and a link back; the save form is not shown.
+
+### Phase 6: Verify - BLOCKED
 
 **Objective**: Prove the phase works before calling it done.
 
@@ -524,13 +629,47 @@ The actions trigger's accessible name is `Actions for {name}` so a screen reader
 
 **Test plan** (commands + browser, not new Vitest cases):
 
-- [ ] `npm run test` passes with the new suites included.
-- [ ] `npm run lint` exits 0.
-- [ ] `npm run build` succeeds and lists `/mcq`, `/mcq/new`, `/mcq/[id]/edit`, and the two API routes.
-- [ ] Full round trip against a local D1: register or log in, create an MCQ, see it in the table, edit it, preview it, delete it.
-- [ ] A created MCQ has exactly four `choices` rows and one with `is_correct = 1`.
-- [ ] Editing an MCQ leaves its choice ids unchanged.
-- [ ] Deleting an MCQ leaves no orphaned `choices` rows.
+- [ ] `npm run test` passes with the new suites included. Official run: 6 failed / 92 passed (98) in 20 files. Failures are unfinished Phase 7 files (`attempts` route + attempt Preview tests). CRUD-only: 87 passed / 17 files when those files are excluded.
+- [x] `npm run lint` exits 0.
+- [ ] `npm run build` succeeds and lists `/mcq`, `/mcq/new`, `/mcq/[id]/edit`, and the two API routes. Official run failed: `attemptErrorResponse` is imported from `@/lib/http` by `src/app/api/mcqs/[id]/attempts/route.ts` but is not exported. `npm run preview` was not started because it uses the same build.
+- [x] Full round trip against a local D1: register or log in, create an MCQ, see it in the table, edit it, preview it, delete it. Exercised over HTTP against `localhost:3000` (`next dev` + D1 via `getDb()`), not by clicking the UI. Pages returned 200: `/login`, `/mcq`, `/mcq/new`, `/mcq/[id]/edit`. Register 201, login 200, create 201, list included the row, GET (preview) 200, PUT 200, DELETE 200, subsequent GET 404.
+- [x] A created MCQ has exactly four `choices` rows and one with `is_correct = 1`. Confirmed with `wrangler d1 execute quizmakerapp-db --local`.
+- [x] Editing an MCQ leaves its choice ids unchanged. PUT 200; the four choice ids were identical before and after.
+- [x] Deleting an MCQ leaves no orphaned `choices` rows. After DELETE, `SELECT COUNT(*) FROM choices WHERE mcq_id IN (...)` returned `0`.
+
+**Verification**
+
+CRUD from Phases 1–5 works against local D1. Phase 6 is not signed off: unfinished Phase 7 files in the working tree make the official test suite and production build fail. Those files were left in place; Phase 7 was not implemented. There were no browser tools, so the form/table/dialog clicks were not exercised.
+
+### Phase 7: Quiz attempts - PLANNED
+
+**Objective**: A signed-in user who did not author an MCQ can attempt it from Preview, with immediate feedback on a wrong choice, and a Submit that writes `attempts`.
+
+**Tasks**:
+
+1. Add `src/lib/services/attempts.ts` and its test, writing one `attempts` row from `mcqId`, `userId`, and `choiceId`, snapshotting `is_correct` from the choice.
+2. `src/app/api/mcqs/[id]/attempts/route.ts` — `POST` only. Validate `choiceId` and `userId`, call the service, map errors. No SQL.
+3. Extend the Preview dialog: author stays read-only; any other signed-in user gets selectable choices, `Incorrect answer` on a wrong pick, Submit enabled only when the pick is correct, Cancel writes nothing.
+4. If the stored user id is missing when a non-author opens Preview, send them to `/login` and do not POST.
+
+**Deliverables**:
+
+- `src/lib/services/attempts.ts` and `src/lib/services/attempts.test.ts`
+- `src/app/api/mcqs/[id]/attempts/route.ts` and its colocated test
+- Updated preview / attempt dialog and its tests
+
+**Test plan** (Vitest; write tests first):
+
+- [ ] `createAttempt` inserts one row with `is_correct` copied from the choice, and throws when the user, MCQ, or choice is missing or the choice is on a different MCQ.
+- [ ] `createAttempt` throws `IncorrectAnswerError` when the choice is not the correct one, and writes no row.
+- [ ] `POST /api/mcqs/[id]/attempts` returns 201 with the attempt, 400 for an incorrect choice with the message `Incorrect answer`, 404 for an unknown MCQ, and 500 without leaking the error.
+- [ ] The author's Preview still shows the Correct badge and has no Submit.
+- [ ] A non-author's Preview hides the Correct badge, shows Submit and Cancel, and does not POST on open.
+- [ ] Picking a wrong choice shows `Incorrect answer` and does not enable Submit or send a request.
+- [ ] Changing from a wrong choice to the correct one clears the error and enables Submit.
+- [ ] Submit POSTs `{ choiceId, userId }` and closes the dialog on 201.
+- [ ] Cancel closes the dialog and sends no request.
+- [ ] Opening Preview with no stored user id redirects to `/login` and sends no request.
 
 ---
 
@@ -541,10 +680,13 @@ The actions trigger's accessible name is `Actions for {name}` so a screen reader
 - `migrations/0002_create_mcq_tables.sql` — `mcqs`, `choices`, and `attempts`. **Exists (Phase 1).**
 - `src/lib/mcq-schema.test.ts` — migration assertions for all three tables. **Exists (Phase 1).**
 - `src/lib/services/mcqs.ts` — all `mcqs` and `choices` SQL.
+- `src/lib/services/attempts.ts` — all `attempts` SQL. **Phase 7.**
 - `src/lib/services/mcqs.test.ts` — mocked D1 coverage.
-- `src/lib/current-user.ts` — client-side store for the signed-in user id.
+- `src/lib/current-user.ts` — client-side store for the signed-in user id. **Exists (Phase 5).**
+- `src/lib/current-user.test.ts` — store round-trip. **Exists (Phase 5).**
 - `src/app/api/mcqs/route.ts` — list and create. **Exists (Phase 3).**
 - `src/app/api/mcqs/[id]/route.ts` — read, update, delete. **Exists (Phase 3).**
+- `src/app/api/mcqs/[id]/attempts/route.ts` — record an attempt. **Phase 7.**
 - `src/app/api/mcqs/route.test.ts` and `src/app/api/mcqs/[id]/route.test.ts` — handlers mocked against the service. **Exists (Phase 3).**
 - `src/lib/http.ts` — `parseMcqPayload` (shared create/update body) and `mcqErrorResponse`. **Updated (Phase 3).**
 - `src/components/ui/dropdown-menu.tsx` — generated. **Exists (Phase 4).**
@@ -554,10 +696,13 @@ The actions trigger's accessible name is `Actions for {name}` so a screen reader
 - `src/components/mcq/mcq-row-actions.tsx` — ellipsis dropdown. **Exists (Phase 4).**
 - `src/components/mcq/mcq-preview-dialog.tsx` — read-only preview. **Exists (Phase 4).**
 - `src/components/mcq/delete-mcq-dialog.tsx` — delete confirmation. **Exists (Phase 4).**
-- `src/components/mcq/mcq-form.tsx` — shared create/edit form.
+- `src/components/mcq/mcq-form.tsx` — shared create/edit form. **Exists (Phase 5).**
+- `src/components/mcq/mcq-form.test.tsx` — create and edit page coverage. **Exists (Phase 5).**
+- `src/components/mcq/mcq-new-page.tsx` — create flow. **Exists (Phase 5).**
+- `src/components/mcq/mcq-edit-page.tsx` — edit flow. **Exists (Phase 5).**
 - `src/app/mcq/page.tsx` — list page (replaces the stub). **Updated (Phase 4).**
-- `src/app/mcq/new/page.tsx` — create page.
-- `src/app/mcq/[id]/edit/page.tsx` — edit page.
+- `src/app/mcq/new/page.tsx` — create page. **Exists (Phase 5).**
+- `src/app/mcq/[id]/edit/page.tsx` — edit page. **Exists (Phase 5).**
 
 Existing files reused: `src/lib/db.ts` (`getDb`), `src/lib/http.ts` (validators and `jsonError`), `src/components/auth/logout-button.tsx`.
 
@@ -622,7 +767,7 @@ try {
 - `is_correct` is an integer, not a boolean. Convert at the service boundary so the rest of the code sees `isCorrect: boolean`.
 - Updating an MCQ must update choice rows in place. Deleting and re-inserting them destroys attempt history through the cascade.
 - `created_by_user_id` and `created_at` are write-once. Only the create path sets them.
-- Nothing writes to `attempts` in this phase. If you find yourself inserting into it, you are building a later phase.
+- Nothing writes to `attempts` in Phases 1–6. Phase 7 is the first writer. If you find yourself inserting into it during a CRUD phase, stop.
 - Known limitation: because there are no sessions, the MCQ routes are unauthenticated and `created_by_user_id` is whatever the client claims. Any visitor who reaches `/mcq` can create, edit, and delete. This is inherited from the previous phase and is not fixed here.
 
 ---
@@ -632,7 +777,9 @@ try {
 - [ ] `/mcq` lists every saved MCQ in a shadcn `Table` with name, question, and actions.
 - [ ] An empty bank shows an empty state with a call to action, not a bare table.
 - [ ] The actions column is a three-dot vertical menu offering Edit, Preview, and Delete.
-- [ ] Preview shows the name, the question, all four labelled choices, and which one is correct.
+- [ ] The author's Preview shows the name, the question, all four labelled choices, and which one is correct.
+- [ ] A non-author's Preview hides the correct answer, lets them pick a choice, shows `Incorrect answer` on a wrong pick, and Submit is enabled only when the pick is correct.
+- [ ] Submit records one `attempts` row; Cancel records nothing.
 - [ ] Delete asks for confirmation; cancelling leaves the MCQ in place.
 - [ ] Confirming delete removes the MCQ and its choices from D1 and from the table.
 - [ ] "Create" above the table opens `/mcq/new`.
@@ -644,7 +791,7 @@ try {
 - [ ] An MCQ cannot be saved without a name, a question, four non-blank choices, and exactly one correct answer.
 - [ ] A `createdByUserId` that matches no user is rejected rather than stored.
 - [ ] All MCQ and choice SQL lives in the MCQ service; route handlers contain none.
-- [ ] The `attempts` table exists with its foreign keys, and no code writes to it.
+- [ ] The `attempts` table exists with its foreign keys. Phases 1–6 do not write to it. Phase 7 does.
 - [ ] Register, login, and logout still work unchanged, and now maintain the stored user id.
 - [ ] `npm run test`, `npm run lint`, and `npm run build` succeed.
 
@@ -766,7 +913,7 @@ When working with this PRD:
 
 1. Start by reading Overview and Hypothesis for intent.
 2. Read "Revisions to this PRD" before the schema. There is no `questions` table, no `title`, no `description`, no `choice_a`–`choice_d`, and no `correct_choice`. The tables are `mcqs`, `choices`, and `attempts`.
-3. Honor Scope (In / Out / Cut). Do not build attempt taking, quizzes, search, pagination, extra question types, or ownership enforcement.
+3. Honor Scope (In / Out / Cut). Do not build quizzes, search, pagination, extra question types, ownership enforcement, or an attempts history page. Quiz attempts are Phase 7 only; do not start them during Phases 1–6.
 4. Treat this file as the source of truth for the current sprint, as stated in `AGENTS.md`.
 5. Work test-first: write the phase's failing tests, then the implementation.
 6. Update phase status markers as work progresses. Stop after the current phase and wait for the human before starting the next.
@@ -779,14 +926,15 @@ When working with this PRD:
 13. An MCQ is always read and written together with its choices, atomically.
 14. Never delete and re-insert choice rows on an edit. Update them in place.
 15. `created_by_user_id` is write-once and client-supplied. Never trust it for authorization.
-16. Do not write to `attempts` in this phase.
-17. Do not regress register, login, or logout from the previous phase.
+16. Do not write to `attempts` until Phase 7. In Phase 7, snapshot `is_correct` from the choice row; never trust a client-sent flag. Immediate "Incorrect answer" feedback must not insert a row.
+17. Do not regress register, login, logout, or MCQ CRUD from earlier phases.
+18. The author's Preview stays read-only and reveals the correct choice. Only a different signed-in user enters the attempt flow.
 
 ---
 
 ## Current Status
 
 **Last Updated**: 2026-08-31
-**Current Phase**: Phase 4 - MCQ list UI
-**Status**: COMPLETED — awaiting review before Phase 5
-**Next Steps**: On approval, start Phase 5: add the client user-id store, then the shared create/edit form and the `/mcq/new` and `/mcq/[id]/edit` pages.
+**Current Phase**: Phase 6 - Verify
+**Status**: BLOCKED — CRUD D1 round trip and lint passed; official `npm run test` and `npm run build` fail on unfinished Phase 7 files. Awaiting a decision before Phase 7.
+**Next Steps**: Do not start Phase 7 until asked. Decide what to do with the unfinished Phase 7 files so official test/build can go green, then re-run those two commands.

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { setCurrentUserId } from "@/lib/current-user";
 import { hashPassword } from "@/lib/password-hash";
 
 export function RegisterForm() {
@@ -38,9 +39,10 @@ export function RegisterForm() {
 					passwordHash,
 				}),
 			});
-			const payload = (await response.json()) as { error?: string };
+			const payload = (await response.json()) as { id?: string; error?: string };
 
-			if (response.status === 201) {
+			if (response.status === 201 && payload.id) {
+				setCurrentUserId(payload.id);
 				router.push("/mcq");
 				return;
 			}

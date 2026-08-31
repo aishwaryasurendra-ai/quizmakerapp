@@ -13,12 +13,14 @@ vi.mock("@/lib/password-hash", () => ({
 	hashPassword,
 }));
 
+import { getCurrentUserId } from "@/lib/current-user";
 import { RegisterForm } from "@/components/auth/register-form";
 
 describe("RegisterForm", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		hashPassword.mockResolvedValue("client-hash");
+		window.localStorage.clear();
 	});
 
 	it("hashes the password, POSTs to /api/register, and navigates to /mcq on 201", async () => {
@@ -54,6 +56,7 @@ describe("RegisterForm", () => {
 		);
 		expect(JSON.stringify(fetchMock.mock.calls[0][1])).not.toContain("secret-password");
 		expect(push).toHaveBeenCalledWith("/mcq");
+		expect(getCurrentUserId()).toBe("user-1");
 	});
 
 	it("stays on the page and shows an error on 409", async () => {
