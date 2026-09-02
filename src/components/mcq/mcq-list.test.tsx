@@ -121,7 +121,7 @@ describe("McqList", () => {
 		expect(screen.getByRole("menuitem", { name: /delete/i })).toBeTruthy();
 	});
 
-	it("previews the name, full question, labelled choices, and the correct answer", async () => {
+	it("previews the name, full question, and labelled choices the author can select", async () => {
 		mockList([planets]);
 		render(<McqList />);
 
@@ -131,11 +131,16 @@ describe("McqList", () => {
 		const dialog = await screen.findByRole("dialog");
 		expect(within(dialog).getByText("Inner planets")).toBeTruthy();
 		expect(within(dialog).getByText("Which planet is closest to the Sun?")).toBeTruthy();
-		expect(within(dialog).getByText(/A\s+Mercury/)).toBeTruthy();
-		expect(within(dialog).getByText(/B\s+Venus/)).toBeTruthy();
-		expect(within(dialog).getByText(/C\s+Earth/)).toBeTruthy();
-		expect(within(dialog).getByText(/D\s+Mars/)).toBeTruthy();
-		expect(within(dialog).getByText(/correct/i)).toBeTruthy();
+		expect(within(dialog).getByRole("radio", { name: /A\s+Mercury/i })).toBeTruthy();
+		expect(within(dialog).getByRole("radio", { name: /B\s+Venus/i })).toBeTruthy();
+		expect(within(dialog).getByRole("radio", { name: /C\s+Earth/i })).toBeTruthy();
+		expect(within(dialog).getByRole("radio", { name: /D\s+Mars/i })).toBeTruthy();
+
+		await user.click(within(dialog).getByRole("radio", { name: /B\s+Venus/i }));
+		expect(within(dialog).getByRole("alert").textContent).toBe("Incorrect Answer");
+
+		await user.click(within(dialog).getByRole("radio", { name: /A\s+Mercury/i }));
+		expect(within(dialog).getByRole("status").textContent).toBe("Correct Answer");
 	});
 
 	it("asks for delete confirmation and issues no request when cancelled", async () => {

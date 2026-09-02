@@ -5,6 +5,12 @@ import { useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
+	Card,
+	CardContent,
+	CardFooter,
+	CardHeader,
+} from "@/components/ui/card";
+import {
 	Field,
 	FieldError,
 	FieldGroup,
@@ -69,59 +75,77 @@ export function McqForm({ title, initial, pending = false, error, onSubmit }: Mc
 	const initialCorrect = initial?.choices.find((choice) => choice.isCorrect)?.label;
 
 	return (
-		<form noValidate onSubmit={handleSubmit} className="flex flex-col gap-6">
-			<h1 className="text-2xl font-semibold">{title}</h1>
-			<FieldGroup>
-				<Field>
-					<FieldLabel htmlFor="name">Name</FieldLabel>
-					<Input id="name" name="name" defaultValue={initial?.name ?? ""} />
-				</Field>
-				<Field>
-					<FieldLabel htmlFor="question">Question</FieldLabel>
-					<textarea
-						id="question"
-						name="question"
-						rows={4}
-						defaultValue={initial?.question ?? ""}
-						className="min-h-24 w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm"
-					/>
-				</Field>
-				{CHOICE_LABELS.map((label) => (
-					<Field key={label}>
-						<FieldLabel htmlFor={`choice-${label}`}>Choice {label}</FieldLabel>
-						<Input
-							id={`choice-${label}`}
-							name={`choice-${label}`}
-							defaultValue={initial?.choices.find((choice) => choice.label === label)?.body ?? ""}
-						/>
-					</Field>
-				))}
-				<FieldSet>
-					<FieldLegend>Correct answer</FieldLegend>
-					<div role="radiogroup" aria-label="Correct answer" className="flex flex-wrap gap-4">
-						{CHOICE_LABELS.map((label) => (
-							<FieldLabel key={label} className="flex items-center gap-2 font-normal">
-								<input
-									type="radio"
-									name="correct"
-									value={label}
-									defaultChecked={initialCorrect === label}
-								/>
-								{label}
-							</FieldLabel>
-						))}
-					</div>
-				</FieldSet>
-			</FieldGroup>
-			{shownError ? <FieldError>{shownError}</FieldError> : null}
-			<div className="flex flex-wrap gap-2">
-				<Button type="submit" disabled={pending}>
-					Save
-				</Button>
-				<Link href="/mcq" className={cn(buttonVariants({ variant: "outline" }))}>
-					Cancel
-				</Link>
-			</div>
+		<form noValidate onSubmit={handleSubmit}>
+			<Card className="shadow-lg shadow-primary/10 ring-primary/15">
+				<CardHeader className="border-b">
+					<h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+				</CardHeader>
+				<CardContent className="pt-6">
+					<FieldGroup>
+						<Field>
+							<FieldLabel htmlFor="name">Name</FieldLabel>
+							<Input id="name" name="name" defaultValue={initial?.name ?? ""} />
+						</Field>
+						<Field>
+							<FieldLabel htmlFor="question">Question</FieldLabel>
+							<textarea
+								id="question"
+								name="question"
+								rows={4}
+								defaultValue={initial?.question ?? ""}
+								className="min-h-24 w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-base outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm dark:bg-input/30"
+							/>
+						</Field>
+						<div className="grid gap-5 sm:grid-cols-2">
+							{CHOICE_LABELS.map((label) => (
+								<Field key={label}>
+									<FieldLabel htmlFor={`choice-${label}`}>Choice {label}</FieldLabel>
+									<Input
+										id={`choice-${label}`}
+										name={`choice-${label}`}
+										defaultValue={
+											initial?.choices.find((choice) => choice.label === label)?.body ?? ""
+										}
+									/>
+								</Field>
+							))}
+						</div>
+						<FieldSet>
+							<FieldLegend>Correct answer</FieldLegend>
+							<div
+								role="radiogroup"
+								aria-label="Correct answer"
+								className="grid grid-cols-4 gap-2"
+							>
+								{CHOICE_LABELS.map((label) => (
+									<FieldLabel
+										key={label}
+										className="flex h-8 cursor-pointer items-center justify-center gap-2 rounded-lg border border-input font-normal has-[:checked]:border-primary has-[:checked]:bg-primary/10"
+									>
+										<input
+											type="radio"
+											name="correct"
+											value={label}
+											defaultChecked={initialCorrect === label}
+											className="size-3.5 accent-primary"
+										/>
+										{label}
+									</FieldLabel>
+								))}
+							</div>
+						</FieldSet>
+					</FieldGroup>
+					{shownError ? <FieldError className="mt-4">{shownError}</FieldError> : null}
+				</CardContent>
+				<CardFooter className="justify-end gap-2">
+					<Link href="/mcq" className={cn(buttonVariants({ variant: "outline" }))}>
+						Cancel
+					</Link>
+					<Button type="submit" disabled={pending}>
+						Save
+					</Button>
+				</CardFooter>
+			</Card>
 		</form>
 	);
 }

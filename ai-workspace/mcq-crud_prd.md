@@ -59,6 +59,7 @@ We believe that giving teachers a table of MCQs with create, edit, preview, and 
 - **2026-08-31 (second revision) — three tables.** The single `questions` table became three: `mcqs`, `choices`, and `attempts`. Choices moved out of the MCQ row into their own table, one row per choice, and the correct answer moved with them as `choices.is_correct`. The `questions` table, its `choice_a`–`choice_d` columns, and its `correct_choice` column no longer exist. The table was also renamed from `questions` to `mcqs`.
 - **`attempts` is schema-only through Phase 6.** The table exists so the shape is settled and the foreign keys are in place. Phase 7 is the first code that writes to it. See "Quiz Attempt Workflow".
 - **2026-08-31 (third revision) — quiz attempts.** Preview is no longer read-only for every visitor. The author still sees the existing read-only preview that marks the correct choice. Any other signed-in user opening Preview enters an attempt: they pick a choice, see `Incorrect answer` if it is wrong, and may Submit only once the selected choice is correct. Cancel writes nothing. Submit writes one `attempts` row. No results view.
+- **2026-09-02 (fourth revision) — author can attempt.** The creator of an MCQ uses the same Preview attempt flow as everyone else: selectable choices, `Incorrect Answer` on a wrong pick, `Correct Answer` on the right pick. The read-only Correct badge is gone. Submit still writes an `attempts` row only for a correct choice. The API 400 copy remains `Incorrect answer`.
 - Migration `0002` was edited in place across both revisions rather than superseded, because it was one sprint old, applied only to the local database, and never deployed.
 
 ---
@@ -271,9 +272,7 @@ Replaces the stub.
   - Actions is a three-dot vertical ellipsis (`MoreVertical` from Lucide) opening a `DropdownMenu`. The trigger has an accessible name so it can be found by role and name in tests and by screen readers.
   - Menu items: **Edit**, **Preview**, **Delete**.
 - **Edit** navigates to `/mcq/[id]/edit`.
-- **Preview** opens a `Dialog`. Behaviour depends on who is signed in:
-  - **Author** (stored user id equals `createdByUserId`): the current read-only preview. Name, full question, four labelled choices, and a Correct badge on the right answer. No Submit. Does not write `attempts`.
-  - **Anyone else**: the attempt flow in "Quiz Attempt Workflow". Choices are selectable, the Correct badge is hidden, Submit and Cancel are shown. A wrong pick shows `Incorrect answer`. Submit is enabled only when the pick is correct.
+- **Preview** opens a `Dialog`. Any signed-in user, including the author, enters the attempt flow in "Quiz Attempt Workflow". Choices are selectable, the Correct badge is hidden, Submit and Cancel are shown. A wrong pick shows `Incorrect Answer`. A right pick shows `Correct Answer`. Submit is enabled only when the pick is correct.
 - **Delete** opens a confirmation `Dialog` naming the MCQ and warning that its choices go with it. Confirming sends `DELETE /api/mcqs/[id]` and then refreshes the list. Cancelling closes the dialog and deletes nothing.
 - Empty state: when there are no MCQs, show explanatory copy and a "Create" call to action instead of an empty table body.
 - Load failures show an error message rather than an empty table pretending the bank is empty.
@@ -320,15 +319,14 @@ This is the increment that first writes to `attempts`. It does not change the th
 1. Open the three-dot actions menu.
 2. Choose **Preview**.
 3. The dialog shows the name, the full question, and the four labelled choice bodies.
-4. If the signed-in user is the author, this is the read-only preview from Phase 4 (Correct badge visible, no Submit).
-5. If the signed-in user is not the author, this is an attempt: choices are clickable, the Correct badge is not shown, and Submit / Cancel are visible.
-6. If no user id is stored, send the user to `/login` rather than opening an attempt. Do not POST.
+4. This is an attempt for every signed-in user, including the author: choices are clickable, the Correct badge is not shown, and Submit / Cancel are visible.
+5. If no user id is stored, send the user to `/login` rather than opening an attempt. Do not POST.
 
 **03 — Select or change the answer**
 
 1. The user clicks a choice. Only one choice can be selected at a time.
-2. If that choice is not the correct one, show an error with the exact text `Incorrect answer` (use `role="alert"`). Submit stays disabled. No request is sent. Changing to another wrong choice keeps the same message.
-3. If that choice is the correct one, clear the error and enable Submit.
+2. If that choice is not the correct one, show an error with the exact text `Incorrect Answer` (use `role="alert"`). Submit stays disabled. No request is sent. Changing to another wrong choice keeps the same message.
+3. If that choice is the correct one, show `Correct Answer` (use `role="status"`) and enable Submit.
 4. The user may change their selection as many times as they want before Submit or Cancel. Immediate feedback is client-side only; it does not write `attempts`.
 
 **04 — Submit or Cancel**
@@ -339,8 +337,8 @@ This is the increment that first writes to `attempts`. It does not change the th
 
 This flow ensures:
 
-- A user can preview questions created by others.
-- They can select and change answers, with immediate feedback when wrong.
+- A user can preview any question, including one they created.
+- They can select and change answers, with immediate `Incorrect Answer` / `Correct Answer` feedback.
 - Submit and Cancel are the only ways to leave an attempt, and only Submit persists.
 
 #### API
@@ -382,16 +380,13 @@ Add `src/lib/services/attempts.ts`, taking `D1Database` as its first argument, m
 
 Extend the existing Preview dialog rather than adding a second menu item. Keep `'use client'` on the interactive pieces only.
 
-- Author: current `McqPreviewDialog` behaviour.
-- Non-author: selectable choices (radio group or clickable list), no Correct badge, `Incorrect answer` on a wrong pick, **Submit** and **Cancel**.
-- Compare the stored user id to `mcq.createdByUserId` on the client. That is the same convenience store, not a security boundary.
+- Every signed-in user, including the author: selectable choices (radio group or clickable list), no Correct badge, `Incorrect Answer` on a wrong pick, `Correct Answer` on a right pick, **Submit** and **Cancel**.
 - The list API still returns `isCorrect` on each choice. The attempt UI must not display it. A visitor can still read it in the network panel; do not add a second "answers stripped" endpoint in this increment.
 
 #### What this increment does not do
 
 - A scores page, attempt history, or "you have already answered this".
-- Blocking the author from attempting their own question in a later revision; today they get the read-only preview instead.
-- Revealing the correct label in copy after a wrong pick. The only feedback is `Incorrect answer`.
+- Revealing the correct label in copy after a wrong pick. Wrong-pick feedback is only `Incorrect Answer`.
 - Recording a row for a wrong pick or for Cancel.
 
 ---
@@ -567,7 +562,7 @@ Handlers call the mocked service only. They contain no SQL. Create and update sh
 
 Create is a link to `/mcq/new`. Edit uses the router to `/mcq/[id]/edit`. Those pages are still Phase 5; following the links will 404 until then.
 
-The actions trigger's accessible name is `Actions for {name}` so a screen reader can tell which row it belongs to. Preview is read-only and does not write an attempt.
+The actions trigger's accessible name is `Actions for {name}` so a screen reader can tell which row it belongs to. Preview is an attempt for every signed-in user and only Submit writes an attempt.
 
 ### Phase 5: Create and edit page - COMPLETED
 
@@ -649,7 +644,7 @@ CRUD from Phases 1–5 works against local D1. Phase 6 is not signed off: unfini
 
 1. Add `src/lib/services/attempts.ts` and its test, writing one `attempts` row from `mcqId`, `userId`, and `choiceId`, snapshotting `is_correct` from the choice.
 2. `src/app/api/mcqs/[id]/attempts/route.ts` — `POST` only. Validate `choiceId` and `userId`, call the service, map errors. No SQL.
-3. Extend the Preview dialog: author stays read-only; any other signed-in user gets selectable choices, `Incorrect answer` on a wrong pick, Submit enabled only when the pick is correct, Cancel writes nothing.
+3. Extend the Preview dialog: every signed-in user, including the author, gets selectable choices, `Incorrect Answer` on a wrong pick, `Correct Answer` on a right pick, Submit enabled only when the pick is correct, Cancel writes nothing.
 4. If the stored user id is missing when a non-author opens Preview, send them to `/login` and do not POST.
 
 **Deliverables**:
@@ -663,10 +658,10 @@ CRUD from Phases 1–5 works against local D1. Phase 6 is not signed off: unfini
 - [x] `createAttempt` inserts one row with `is_correct` copied from the choice, and throws when the user, MCQ, or choice is missing or the choice is on a different MCQ.
 - [x] `createAttempt` throws `IncorrectAnswerError` when the choice is not the correct one, and writes no row.
 - [x] `POST /api/mcqs/[id]/attempts` returns 201 with the attempt, 400 for an incorrect choice with the message `Incorrect answer`, 404 for an unknown MCQ, and 500 without leaking the error.
-- [x] The author's Preview still shows the Correct badge and has no Submit.
+- [x] The author's Preview uses the same selectable attempt flow as any other signed-in user (no read-only Correct badge).
 - [x] A non-author's Preview hides the Correct badge, shows Submit and Cancel, and does not POST on open.
-- [x] Picking a wrong choice shows `Incorrect answer` and does not enable Submit or send a request.
-- [x] Changing from a wrong choice to the correct one clears the error and enables Submit.
+- [x] Picking a wrong choice shows `Incorrect Answer` and does not enable Submit or send a request.
+- [x] Changing from a wrong choice to the correct one shows `Correct Answer` and enables Submit.
 - [x] Submit POSTs `{ choiceId, userId }` and closes the dialog on 201.
 - [x] Cancel closes the dialog and sends no request.
 - [x] Opening Preview with no stored user id redirects to `/login` and sends no request.
@@ -675,7 +670,7 @@ CRUD from Phases 1–5 works against local D1. Phase 6 is not signed off: unfini
 
 `npm run test` passes with 102 tests across 20 files. `npm run lint` exits 0. `npm run build` succeeds and lists `ƒ /api/mcqs/[id]/attempts`.
 
-`createAttempt` copies `is_correct` from the choice and does not insert on a wrong pick. The Preview dialog stays read-only for the author. Anyone else signed in gets radios, `Incorrect answer` on a wrong pick, and Submit only after the correct choice. Preview with no stored user id sends the teacher to `/login`. There were no browser tools, so the dialog was not clicked in a running app.
+`createAttempt` copies `is_correct` from the choice and does not insert on a wrong pick. Preview is the attempt flow for every signed-in user, including the author: radios, `Incorrect Answer` on a wrong pick, `Correct Answer` on a right pick, and Submit only after the correct choice. Preview with no stored user id sends the teacher to `/login`.
 
 ---
 
@@ -700,7 +695,7 @@ CRUD from Phases 1–5 works against local D1. Phase 6 is not signed off: unfini
 - `src/components/mcq/mcq-list.test.tsx` — list, menu, preview, and delete. **Exists (Phase 4).**
 - `src/components/mcq/mcq-table.tsx` — the table. **Exists (Phase 4).**
 - `src/components/mcq/mcq-row-actions.tsx` — ellipsis dropdown. **Exists (Phase 4).**
-- `src/components/mcq/mcq-preview-dialog.tsx` — author preview and non-author attempt. **Updated (Phase 7).**
+- `src/components/mcq/mcq-preview-dialog.tsx` — shared attempt preview for every signed-in user. **Updated (2026-09-02).**
 - `src/components/mcq/delete-mcq-dialog.tsx` — delete confirmation. **Exists (Phase 4).**
 - `src/components/mcq/mcq-form.tsx` — shared create/edit form. **Exists (Phase 5).**
 - `src/components/mcq/mcq-form.test.tsx` — create and edit page coverage. **Exists (Phase 5).**
@@ -783,8 +778,8 @@ try {
 - [ ] `/mcq` lists every saved MCQ in a shadcn `Table` with name, question, and actions.
 - [ ] An empty bank shows an empty state with a call to action, not a bare table.
 - [ ] The actions column is a three-dot vertical menu offering Edit, Preview, and Delete.
-- [ ] The author's Preview shows the name, the question, all four labelled choices, and which one is correct.
-- [ ] A non-author's Preview hides the correct answer, lets them pick a choice, shows `Incorrect answer` on a wrong pick, and Submit is enabled only when the pick is correct.
+- [ ] Preview shows the name, the question, and all four labelled choices as selectable answers for every signed-in user, including the author.
+- [ ] A wrong pick shows `Incorrect Answer`; a right pick shows `Correct Answer`. Submit is enabled only when the pick is correct.
 - [ ] Submit records one `attempts` row; Cancel records nothing.
 - [ ] Delete asks for confirmation; cancelling leaves the MCQ in place.
 - [ ] Confirming delete removes the MCQ and its choices from D1 and from the table.
@@ -934,13 +929,13 @@ When working with this PRD:
 15. `created_by_user_id` is write-once and client-supplied. Never trust it for authorization.
 16. Do not write to `attempts` until Phase 7. In Phase 7, snapshot `is_correct` from the choice row; never trust a client-sent flag. Immediate "Incorrect answer" feedback must not insert a row.
 17. Do not regress register, login, logout, or MCQ CRUD from earlier phases.
-18. The author's Preview stays read-only and reveals the correct choice. Only a different signed-in user enters the attempt flow.
+18. Preview is the attempt flow for every signed-in user, including the author. Do not restore a read-only author-only Correct badge.
 
 ---
 
 ## Current Status
 
-**Last Updated**: 2026-08-31
+**Last Updated**: 2026-09-02
 **Current Phase**: Phase 7 - Quiz attempts
-**Status**: COMPLETED — awaiting review
-**Next Steps**: This PRD has no further implementation phase. Commit and push Phase 7 before any follow-up work.
+**Status**: COMPLETED — author can now attempt their own question from Preview
+**Next Steps**: This PRD has no further implementation phase. Commit and push the author-preview fix when asked.

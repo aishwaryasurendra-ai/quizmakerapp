@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { LogoutButton } from "@/components/auth/logout-button";
+import { BrandMark } from "@/components/brand-mark";
 import { DeleteMcqDialog } from "@/components/mcq/delete-mcq-dialog";
 import { McqPreviewDialog } from "@/components/mcq/mcq-preview-dialog";
 import { McqTable } from "@/components/mcq/mcq-table";
@@ -80,8 +81,15 @@ export function McqList() {
 
 	return (
 		<div className="flex flex-col gap-6">
-			<header className="flex flex-wrap items-center justify-between gap-3">
-				<h1 className="text-2xl font-semibold">Questions</h1>
+			<header className="flex flex-wrap items-center justify-between gap-4">
+				<div className="flex items-center gap-3">
+					<BrandMark />
+					<span className="bg-border hidden h-8 w-px sm:block" />
+					<div>
+						<h1 className="text-2xl font-semibold tracking-tight">Questions</h1>
+						<p className="text-muted-foreground text-sm">Your shared multiple-choice bank</p>
+					</div>
+				</div>
 				<div className="flex items-center gap-2">
 					<Link href="/mcq/new" className={cn(buttonVariants())}>
 						Create
@@ -101,7 +109,7 @@ export function McqList() {
 			) : null}
 
 			{empty ? (
-				<div className="flex flex-col items-start gap-3 rounded-xl border border-border p-6">
+				<div className="flex flex-col items-start gap-4 rounded-xl bg-card p-6 shadow-lg shadow-primary/10 ring-1 ring-primary/15">
 					<p className="text-muted-foreground">
 						No questions yet. Create the first one for the bank.
 					</p>

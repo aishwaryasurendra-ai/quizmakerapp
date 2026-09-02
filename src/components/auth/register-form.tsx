@@ -86,7 +86,7 @@ export function RegisterForm() {
 				</Field>
 			</FieldGroup>
 			{error ? <FieldError>{error}</FieldError> : null}
-			<Button type="submit" disabled={pending}>
+			<Button type="submit" disabled={pending} className="w-full">
 				Register
 			</Button>
 		</form>

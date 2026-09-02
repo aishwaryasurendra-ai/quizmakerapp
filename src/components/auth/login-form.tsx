@@ -68,7 +68,7 @@ export function LoginForm() {
 				</Field>
 			</FieldGroup>
 			{error ? <FieldError>{error}</FieldError> : null}
-			<Button type="submit" disabled={pending}>
+			<Button type="submit" disabled={pending} className="w-full">
 				Log in
 			</Button>
 		</form>

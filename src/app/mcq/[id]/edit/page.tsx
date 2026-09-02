@@ -8,7 +8,7 @@ export default async function EditMcqPage({
 	const { id } = await params;
 
 	return (
-		<main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col p-8">
+		<main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col justify-center p-6 sm:p-8">
 			<McqEditPage id={id} />
 		</main>
 	);

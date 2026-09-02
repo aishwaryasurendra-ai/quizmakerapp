@@ -76,8 +76,8 @@ export function McqEditPage({ id }: McqEditPageProps) {
 
 	if (missing) {
 		return (
-			<div className="flex flex-col gap-3">
-				<h1 className="text-2xl font-semibold">Question not found</h1>
+			<div className="flex flex-col items-start gap-3 rounded-xl bg-card p-6 shadow-lg shadow-primary/10 ring-1 ring-primary/15">
+				<h1 className="text-2xl font-semibold tracking-tight">Question not found</h1>
 				<p className="text-muted-foreground">That question is no longer in the bank.</p>
 				<Link href="/mcq" className="text-primary underline-offset-4 hover:underline">
 					Back to questions

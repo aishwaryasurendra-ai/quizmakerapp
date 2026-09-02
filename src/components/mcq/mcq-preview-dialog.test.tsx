@@ -31,13 +31,13 @@ describe("McqPreviewDialog", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("shows the Correct badge and has no Submit for the author", () => {
+	it("lets the author select a choice instead of showing a read-only Correct badge", () => {
 		render(<McqPreviewDialog mcq={planets} currentUserId="user-1" onClose={vi.fn()} />);
 
 		const dialog = screen.getByRole("dialog");
-		expect(within(dialog).getByText(/^correct$/i)).toBeTruthy();
-		expect(within(dialog).queryByRole("button", { name: /submit/i })).toBeNull();
-		expect(within(dialog).queryByRole("radio")).toBeNull();
+		expect(within(dialog).getByRole("radio", { name: /A\s+Mercury/i })).toBeTruthy();
+		expect(within(dialog).getByRole("button", { name: /submit/i })).toBeTruthy();
+		expect(within(dialog).queryByText(/^correct$/i)).toBeNull();
 	});
 
 	it("hides the Correct badge, shows Submit and Cancel, and does not POST on open", () => {
@@ -53,29 +53,44 @@ describe("McqPreviewDialog", () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	it("shows Incorrect answer on a wrong pick and does not enable Submit or send a request", async () => {
+	it("shows Incorrect Answer on a wrong pick and does not enable Submit or send a request", async () => {
 		const fetchMock = mockFetch();
 		const user = userEvent.setup();
 		render(<McqPreviewDialog mcq={planets} currentUserId="user-2" onClose={vi.fn()} />);
 
 		await user.click(screen.getByRole("radio", { name: /B\s+Venus/i }));
 
-		expect(screen.getByRole("alert").textContent).toBe("Incorrect answer");
+		expect(screen.getByRole("alert").textContent).toBe("Incorrect Answer");
 		expect(screen.getByRole("button", { name: /submit/i })).toHaveProperty("disabled", true);
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	it("clears the error and enables Submit after changing from a wrong choice to the correct one", async () => {
+	it("shows Incorrect Answer and Correct Answer for the author the same way as any other user", async () => {
+		const user = userEvent.setup();
+		render(<McqPreviewDialog mcq={planets} currentUserId="user-1" onClose={vi.fn()} />);
+
+		await user.click(screen.getByRole("radio", { name: /B\s+Venus/i }));
+		expect(screen.getByRole("alert").textContent).toBe("Incorrect Answer");
+		expect(screen.getByRole("button", { name: /submit/i })).toHaveProperty("disabled", true);
+
+		await user.click(screen.getByRole("radio", { name: /A\s+Mercury/i }));
+		expect(screen.getByRole("status").textContent).toBe("Correct Answer");
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.getByRole("button", { name: /submit/i })).toHaveProperty("disabled", false);
+	});
+
+	it("shows Correct Answer and enables Submit after changing from a wrong choice to the correct one", async () => {
 		const user = userEvent.setup();
 		render(<McqPreviewDialog mcq={planets} currentUserId="user-2" onClose={vi.fn()} />);
 
 		await user.click(screen.getByRole("radio", { name: /B\s+Venus/i }));
-		expect(screen.getByRole("alert").textContent).toBe("Incorrect answer");
+		expect(screen.getByRole("alert").textContent).toBe("Incorrect Answer");
 		expect(screen.getByRole("button", { name: /submit/i })).toHaveProperty("disabled", true);
 
 		await user.click(screen.getByRole("radio", { name: /A\s+Mercury/i }));
 		expect(screen.getByRole("radio", { name: /A\s+Mercury/i })).toHaveProperty("checked", true);
 		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.getByRole("status").textContent).toBe("Correct Answer");
 		expect(screen.getByRole("button", { name: /submit/i })).toHaveProperty("disabled", false);
 	});
 
